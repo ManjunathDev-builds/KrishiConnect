@@ -10,7 +10,7 @@ import { roleToRoute } from "@/app/index";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { apiRequest, registerTokenRefreshHandler } from "@/lib/api";
+import { API_BASE_URL, apiRequest, registerTokenRefreshHandler } from "@/lib/api";
 
 const mockRedirect = jest.fn();
 jest.mock("expo-router", () => ({
@@ -40,9 +40,9 @@ describe("KrishiConnect Frontend Tests", () => {
     expect(roleToRoute("owner")).toBe("/(owner)");
   });
 
-  test("RoleGuard redirects unauthenticated users and mismatched roles", () => {
+  test("RoleGuard redirects unauthenticated users and mismatched roles", async () => {
     mockUseAuth.mockReturnValue({ user: null, isLoading: false });
-    render(
+    await render(
       <RoleGuard allowedRole="farmer">
         <Text>Farmer Only</Text>
       </RoleGuard>
@@ -51,7 +51,7 @@ describe("KrishiConnect Frontend Tests", () => {
 
     mockRedirect.mockClear();
     mockUseAuth.mockReturnValue({ user: { role: "consumer" }, isLoading: false });
-    render(
+    await render(
       <RoleGuard allowedRole="owner">
         <Text>Owner Only</Text>
       </RoleGuard>
@@ -59,9 +59,9 @@ describe("KrishiConnect Frontend Tests", () => {
     expect(mockRedirect).toHaveBeenCalledWith("/(consumer)");
   });
 
-  test("RoleGuard renders children for authorized role", () => {
+  test("RoleGuard renders children for authorized role", async () => {
     mockUseAuth.mockReturnValue({ user: { role: "business" }, isLoading: false });
-    const { getByText } = render(
+    const { getByText } = await render(
       <RoleGuard allowedRole="business">
         <Text>B2B Portal</Text>
       </RoleGuard>
@@ -69,13 +69,13 @@ describe("KrishiConnect Frontend Tests", () => {
     expect(getByText("B2B Portal")).toBeTruthy();
   });
 
-  test("Button and Input render and handle interactions", () => {
+  test("Button and Input render and handle interactions", async () => {
     const onPress = jest.fn();
-    const { getByText } = render(<Button title="Place Order" onPress={onPress} />);
-    fireEvent.press(getByText("Place Order"));
+    const { getByText } = await render(<Button title="Place Order" onPress={onPress} />);
+    await fireEvent.press(getByText("Place Order"));
     expect(onPress).toHaveBeenCalledTimes(1);
 
-    const { getByText: getInputText } = render(
+    const { getByText: getInputText } = await render(
       <Input label="Farm Name" error="Farm name is required" />
     );
     expect(getInputText("Farm name is required")).toBeTruthy();
@@ -103,6 +103,30 @@ describe("KrishiConnect Frontend Tests", () => {
     expect(refreshMock).toHaveBeenCalledTimes(1);
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(data.id).toBe("u1");
+  });
+
+  test("API_BASE_URL points to production backend and avoids duplicate /api/v1 prefixes", async () => {
+    expect(API_BASE_URL).toBe("https://krishiconnect-api-cgks.onrender.com/api/v1");
+    const mockFetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    }));
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    await apiRequest("/api/v1/categories");
+    await apiRequest("/categories");
+
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      "https://krishiconnect-api-cgks.onrender.com/api/v1/categories",
+      expect.any(Object)
+    );
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      "https://krishiconnect-api-cgks.onrender.com/api/v1/categories",
+      expect.any(Object)
+    );
   });
 
   test("FarmerProfileScreen displays reputation summary and reviews", async () => {
@@ -150,7 +174,7 @@ describe("KrishiConnect Frontend Tests", () => {
     global.fetch = mockFetch as unknown as typeof fetch;
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const { getByText } = render(
+    const { getByText } = await render(
       <QueryClientProvider client={qc}>
         <FarmerProfileScreen />
       </QueryClientProvider>
@@ -207,7 +231,7 @@ describe("KrishiConnect Frontend Tests", () => {
     })) as unknown as typeof fetch;
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const { getByText } = render(
+    const { getByText } = await render(
       <QueryClientProvider client={qc}>
         <FarmerOrdersScreen />
       </QueryClientProvider>
@@ -279,7 +303,7 @@ describe("KrishiConnect Frontend Tests", () => {
     }) as unknown as typeof fetch;
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const { getByText } = render(
+    const { getByText } = await render(
       <QueryClientProvider client={qc}>
         <OwnerFinancialsScreen />
       </QueryClientProvider>

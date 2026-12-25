@@ -1,21 +1,19 @@
-import Constants from "expo-constants";
-import { Platform } from "react-native";
+const DEFAULT_PRODUCTION_API_URL = "https://krishiconnect-api-cgks.onrender.com/api/v1";
+
+function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (trimmed.endsWith("/api/v1")) {
+    return trimmed;
+  }
+  return `${trimmed}/api/v1`;
+}
 
 function resolveApiBaseUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL;
   if (envUrl && envUrl.trim().length > 0) {
-    return envUrl.trim().replace(/\/+$/, "");
+    return normalizeApiBaseUrl(envUrl);
   }
-  if (Platform.OS !== "web") {
-    const hostUri = Constants.expoConfig?.hostUri;
-    if (hostUri) {
-      const host = hostUri.split(":")[0];
-      if (host) {
-        return `http://${host}:8000/api/v1`;
-      }
-    }
-  }
-  return "http://localhost:8000/api/v1";
+  return DEFAULT_PRODUCTION_API_URL;
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
@@ -104,7 +102,9 @@ export async function apiRequest<T>(
   options: RequestInit & { token?: string | null; _retried?: boolean } = {}
 ): Promise<T> {
   const { token, headers, _retried, ...rest } = options;
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const normalizedPath = path.replace(/^\/?api\/v1(?=\/|$)/, "");
+  const finalPath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
+  const response = await fetch(`${API_BASE_URL}${finalPath}`, {
     ...rest,
     headers: {
       "Content-Type": "application/json",
