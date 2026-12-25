@@ -12,6 +12,7 @@ DeliveryStageLiteral = Literal[
     "in_transit",
     "out_for_delivery",
     "delivered",
+    "failed",
 ]
 
 
@@ -62,6 +63,7 @@ class AvailableDeliveryJobOut(BaseModel):
     pickup_location: str
     dropoff_location: str
     estimated_distance_km: float
+    total_weight_kg: float = 0.0
     recommended_mode: str
     estimated_earnings: float
     suborder_status: str
@@ -93,6 +95,8 @@ class DeliveryOut(BaseModel):
     estimated_cost: float
     partner_earnings: float
     stage: str
+    is_live_tracking: bool = False
+    tracking_note: str = "Estimated / simulated tracking (live GPS not configured)"
     pickup_proof_note: Optional[str] = None
     delivery_proof_note: Optional[str] = None
     created_at: datetime

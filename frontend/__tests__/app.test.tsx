@@ -1,15 +1,25 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import React from "react";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
 
 import FarmerOrdersScreen from "@/app/(farmer)/orders";
 import FarmerProfileScreen from "@/app/(farmer)/profile";
+import OwnerCentresScreen from "@/app/(owner)/centres";
 import OwnerFinancialsScreen from "@/app/(owner)/financials";
+import OwnerOperationsScreen from "@/app/(owner)/operations";
+import OwnerSubscriptionsScreen from "@/app/(owner)/subscriptions";
+import OwnerTrustScreen from "@/app/(owner)/trust";
+import RoleAnalyticsScreen from "@/app/analytics";
 import { roleToRoute } from "@/app/index";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { Button } from "@/components/ui/Button";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import i18n from "@/lib/i18n";
+import { cacheMarketplaceListings, loadCachedMarketplaceListings } from "@/lib/offline";
 import { API_BASE_URL, apiRequest, registerTokenRefreshHandler } from "@/lib/api";
 
 const mockRedirect = jest.fn();
@@ -315,6 +325,339 @@ describe("KrishiConnect Frontend Tests", () => {
         expect(getByText("₹1000.00")).toBeTruthy();
         expect(getByText("₹728.00")).toBeTruthy();
         expect(getByText("farmer_commission (credit) — ₹30.00 ")).toBeTruthy();
+      },
+      { timeout: 10000 }
+    );
+    qc.clear();
+  }, 15000);
+
+  test("ErrorState renders message and triggers retry callback; apiRequest retries GET on 503", async () => {
+    const onRetry = jest.fn();
+    const { getByText } = await render(
+      <ErrorState message="Network unavailable" onRetry={onRetry} />
+    );
+    await fireEvent.press(getByText("Retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ detail: "Busy" }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ status: "ok" }) });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const res = await apiRequest<{ status: string }>("/health");
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(res.status).toBe("ok");
+  });
+
+  test("OwnerSubscriptionsScreen displays expiry, days remaining, and missing-date review state", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "owner-1", role: "owner", full_name: "Super Admin" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        {
+          id: "sub-1",
+          user_id: "b-1",
+          business_name: "Kaveri Agro Foods",
+          business_email: "kaveri@b2b.in",
+          plan_name: "B2B Pro Monthly",
+          billing_period: "monthly",
+          price_inr: 499,
+          status: "active_sandbox",
+          auto_renew: true,
+          started_at: "2026-12-25T00:00:00Z",
+          expires_at: "2027-01-25T00:00:00Z",
+          cancelled_at: null,
+          days_remaining: 31,
+          requires_review: false,
+          review_reason: null,
+        },
+        {
+          id: "sub-2",
+          user_id: "b-2",
+          business_name: "Legacy Traders",
+          business_email: "legacy@b2b.in",
+          plan_name: "B2B Pro Monthly",
+          billing_period: "monthly",
+          price_inr: 499,
+          status: "active_sandbox",
+          auto_renew: false,
+          started_at: "2026-12-01T00:00:00Z",
+          expires_at: null,
+          cancelled_at: null,
+          days_remaining: null,
+          requires_review: true,
+          review_reason: "Missing start or expiry date; manual review required.",
+        },
+      ],
+    })) as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <OwnerSubscriptionsScreen />
+      </QueryClientProvider>
+    );
+
+    await waitFor(
+      () => {
+        expect(getByText("Business Subscriptions")).toBeTruthy();
+        expect(getByText("Kaveri Agro Foods")).toBeTruthy();
+        expect(getByText("Expiry Date: 2027-01-25")).toBeTruthy();
+        expect(getByText("Days Remaining: 31 days remaining")).toBeTruthy();
+        expect(getByText("Legacy Traders")).toBeTruthy();
+        expect(getByText("Expiry Date: Missing — Requires Review")).toBeTruthy();
+        expect(getByText("Days Remaining: Requires Review")).toBeTruthy();
+      },
+      { timeout: 10000 }
+    );
+    qc.clear();
+  }, 15000);
+
+  test("RoleAnalyticsScreen renders farmer sales metrics and product bar chart", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "farmer-1", role: "farmer", full_name: "Ramesh" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        total_listings: 2,
+        active_listings: 2,
+        total_orders: 1,
+        completed_orders: 1,
+        cancelled_or_rejected_orders: 0,
+        gross_sales_inr: 300,
+        commission_deducted_inr: 9,
+        net_earnings_inr: 291,
+        refunded_inr: 0,
+        average_rating: 5.0,
+        review_count: 1,
+        product_sales: [
+          { listing_id: "l1", product_name: "Organic Tomatoes", quantity_sold: 10, gross_revenue_inr: 300, orders_count: 1 },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <RoleAnalyticsScreen />
+      </QueryClientProvider>
+    );
+
+    await waitFor(
+      () => {
+        expect(getByText("Analytics & Reports")).toBeTruthy();
+        expect(getByText("₹291.00")).toBeTruthy();
+        expect(getByText("Product-Wise Revenue (INR)")).toBeTruthy();
+      },
+      { timeout: 10000 }
+    );
+    qc.clear();
+  }, 15000);
+
+  test("Kannada and English translations, offline marketplace cache, and accessibility props work", async () => {
+    expect(i18n.t("nav.alerts", { lng: "en" })).toBe("Alerts");
+    expect(i18n.t("nav.alerts", { lng: "kn" })).toBe("ಸೂಚನೆಗಳು");
+    expect(i18n.t("offlineBanner", { lng: "kn" })).toContain("ಇಂಟರ್ನೆಟ್");
+
+    const store: Record<string, string> = {};
+    (AsyncStorage.setItem as jest.Mock).mockImplementationOnce(async (k: string, v: string) => {
+      store[k] = v;
+    });
+    (AsyncStorage.getItem as jest.Mock).mockImplementationOnce(async (k: string) => store[k] ?? null);
+
+    await cacheMarketplaceListings([{ id: "l-cache", product_name: "Cached Ragi" }]);
+    const cached = await loadCachedMarketplaceListings<{ id: string; product_name: string }>();
+    expect(cached.listings).toHaveLength(1);
+    expect(cached.listings[0].product_name).toBe("Cached Ragi");
+
+    const { getByRole, getByLabelText } = await render(
+      <View>
+        <Button title="Accessible Submit" onPress={jest.fn()} />
+        <Input label="Crop Quantity" value="10" />
+      </View>
+    );
+    expect(getByRole("button", { name: "Accessible Submit" })).toBeTruthy();
+    expect(getByLabelText("Crop Quantity")).toBeTruthy();
+  });
+
+  test("ErrorBoundary catches render crash and OwnerOperationsScreen displays health metrics", async () => {
+    const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes("/monitoring/client-error")) {
+        return { ok: true, status: 202, json: async () => ({ accepted: true, report_id: "err-1" }) };
+      }
+      if (url.includes("/owner/operations/overview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            service_health: {
+              api_status: "healthy",
+              database_status: "connected",
+              total_requests: 42,
+              server_errors: 0,
+              error_rate_pct: 0,
+              avg_latency_ms: 12.5,
+            },
+            business_signals: {
+              failed_deliveries: 0,
+              stuck_deliveries: 0,
+              failed_payments: 0,
+              cancelled_or_rejected_orders: 0,
+              refunded_orders: 0,
+              ledger_discrepancy_inr: 0,
+              has_ledger_discrepancy: false,
+              anomalies: [],
+            },
+            integrations: [{ service: "database", status: "configured", detail: "PostgreSQL/SQLAlchemy active" }],
+            recent_client_errors: [],
+            recent_alerts: [],
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    }) as unknown as typeof fetch;
+
+    const CrashChild = () => {
+      throw new Error("Simulated crash token=secret123");
+    };
+
+    const { getByText } = await render(
+      <ErrorBoundary screenName="test_screen">
+        <CrashChild />
+      </ErrorBoundary>
+    );
+    expect(getByText("Something went wrong")).toBeTruthy();
+    expect(getByText("Reload Screen")).toBeTruthy();
+    consoleSpy.mockRestore();
+
+    mockUseAuth.mockReturnValue({
+      user: { id: "owner-1", role: "owner", full_name: "Super Admin" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const ops = await render(
+      <QueryClientProvider client={qc}>
+        <OwnerOperationsScreen />
+      </QueryClientProvider>
+    );
+
+    await waitFor(
+      () => {
+        expect(ops.getByText("Operations & Health")).toBeTruthy();
+        expect(ops.getByText("No active business anomalies")).toBeTruthy();
+      },
+      { timeout: 10000 }
+    );
+    qc.clear();
+  }, 15000);
+
+  test("OwnerCentresScreen and OwnerTrustScreen render centres, categories, flags, and deletion requests", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "owner-1", role: "owner", full_name: "Super Admin" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes("/logistics/centres")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              id: "c1",
+              name: "Mandya Village Hub",
+              village_or_town: "Maddur",
+              district: "Mandya",
+              state: "Karnataka",
+              storage_capacity_kg: 5000,
+              supported_categories: "all",
+              operating_status: "active",
+              is_regional_hub: true,
+            },
+          ],
+        };
+      }
+      if (url.includes("/categories")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [{ id: "cat1", name: "Vegetables", slug: "vegetables" }],
+        };
+      }
+      if (url.includes("/owner/trust-safety/flags")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              flag_type: "abnormal_price",
+              severity: "medium",
+              entity_type: "listing",
+              entity_id: "l-99",
+              summary: "Listing price deviates from category median",
+              requires_human_review: true,
+            },
+          ],
+        };
+      }
+      if (url.includes("/owner/privacy/deletion-requests")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              id: "del-1",
+              user_id: "user-12345678",
+              request_type: "account_deletion",
+              reason: "No longer needed",
+              status: "pending",
+              retained_financial_records_count: 2,
+              created_at: "2026-12-25T10:00:00Z",
+            },
+          ],
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    }) as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const centres = await render(
+      <QueryClientProvider client={qc}>
+        <OwnerCentresScreen />
+      </QueryClientProvider>
+    );
+    await waitFor(
+      () => {
+        expect(centres.getByText("Mandya Village Hub")).toBeTruthy();
+        expect(centres.getByText("Vegetables")).toBeTruthy();
+      },
+      { timeout: 10000 }
+    );
+
+    const trust = await render(
+      <QueryClientProvider client={qc}>
+        <OwnerTrustScreen />
+      </QueryClientProvider>
+    );
+    await waitFor(
+      () => {
+        expect(trust.getByText("Listing price deviates from category median")).toBeTruthy();
+        expect(trust.getByText("Anonymize")).toBeTruthy();
       },
       { timeout: 10000 }
     );

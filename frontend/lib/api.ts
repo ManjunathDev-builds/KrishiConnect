@@ -99,19 +99,43 @@ export function registerTokenRefreshHandler(handler: () => Promise<string | null
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { token?: string | null; _retried?: boolean } = {}
+  options: RequestInit & { token?: string | null; _retried?: boolean; _networkRetries?: number } = {}
 ): Promise<T> {
-  const { token, headers, _retried, ...rest } = options;
+  const { token, headers, _retried, _networkRetries = 0, ...rest } = options;
+  const method = (rest.method || "GET").toUpperCase();
   const normalizedPath = path.replace(/^\/?api\/v1(?=\/|$)/, "");
-  const finalPath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
-  const response = await fetch(`${API_BASE_URL}${finalPath}`, {
-    ...rest,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(headers || {}),
-    },
-  });
+  const finalPath = normalizedPath.replace(/^\/+/, "/");
+  const urlPath = finalPath.startsWith("/") ? finalPath : `/${finalPath}`;
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), 15000) : undefined;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${urlPath}`, {
+      ...rest,
+      signal: rest.signal ?? controller?.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(headers || {}),
+      },
+    });
+  } catch (err) {
+    if (timer) clearTimeout(timer);
+    if (method === "GET" && _networkRetries < 1) {
+      await new Promise((r) => setTimeout(r, 350));
+      return apiRequest<T>(path, { ...options, _networkRetries: _networkRetries + 1 });
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  if (method === "GET" && [502, 503, 504].includes(response.status) && _networkRetries < 1) {
+    await new Promise((r) => setTimeout(r, 350));
+    return apiRequest<T>(path, { ...options, _networkRetries: _networkRetries + 1 });
+  }
 
   if (response.status === 401 && token && !_retried && refreshHandler && !path.startsWith("/auth/")) {
     const freshToken = await refreshHandler();

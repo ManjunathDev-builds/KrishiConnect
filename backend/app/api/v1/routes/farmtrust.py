@@ -20,6 +20,7 @@ from app.schemas.farmtrust import (
     FarmTrustVerificationOut,
 )
 from app.services.finance import get_decimal_setting, record_ledger_entry
+from app.services.notifications import dispatch_notification
 from app.services.payments import get_payment_provider
 
 router = APIRouter(prefix="/farmtrust", tags=["FarmTrust"])
@@ -180,12 +181,12 @@ def inspect_lot(
             ),
         )
     )
-    db.add(
-        Notification(
-            user_id=record.farmer_id,
-            title="FarmTrust Update",
-            message=f"Lot {record.lot_code} status updated to '{payload.status}'.",
-        )
+    dispatch_notification(
+        db,
+        user_id=record.farmer_id,
+        title="FarmTrust Update",
+        message=f"Lot {record.lot_code} status updated to '{payload.status}'.",
+        category="farmtrust",
     )
     db.add(record)
     db.commit()

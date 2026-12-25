@@ -1,16 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Redirect, useRouter } from "expo-router";
-import React from "react";
+import React, { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useTranslation } from "react-i18next";
+import { Pressable, ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, LanguageCode } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { startVoiceRecognition } from "@/lib/voice";
 import { colors, radius, spacing, typography } from "@/theme/tokens";
 
 interface SupportTicket {
@@ -28,10 +30,17 @@ const ticketSchema = z.object({
 
 type TicketForm = z.infer<typeof ticketSchema>;
 
+const CATEGORIES = ["general", "order_issue", "payment_refund", "delivery", "farmtrust"] as const;
+const PRIORITIES = ["low", "medium", "high"] as const;
+
 export default function SharedSupportScreen() {
   const { user, accessToken, isLoading } = useAuth();
+  const { i18n } = useTranslation();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("general");
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>("medium");
 
   const ticketsQuery = useQuery({
     queryKey: ["support", "my-tickets"],
@@ -39,17 +48,30 @@ export default function SharedSupportScreen() {
     enabled: Boolean(accessToken),
   });
 
-  const { control, handleSubmit, reset, formState: { errors } } = useForm<TicketForm>({
+  const { control, handleSubmit, reset, setValue, getValues, formState: { errors } } = useForm<TicketForm>({
     resolver: zodResolver(ticketSchema),
     defaultValues: { subject: "", description: "" },
   });
+
+  const handleVoiceDescription = () => {
+    setVoiceNote(null);
+    const lang = ((i18n.language as LanguageCode) || "en") as LanguageCode;
+    startVoiceRecognition(
+      lang,
+      (transcript) => {
+        const cur = getValues("description");
+        setValue("description", cur ? `${cur} ${transcript}` : transcript);
+      },
+      (msg) => setVoiceNote(msg)
+    );
+  };
 
   const createMutation = useMutation({
     mutationFn: (vals: TicketForm) =>
       apiRequest("/support/tickets", {
         method: "POST",
         token: accessToken,
-        body: JSON.stringify(vals),
+        body: JSON.stringify({ ...vals, category, priority }),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["support", "my-tickets"] });
@@ -69,6 +91,43 @@ export default function SharedSupportScreen() {
       </View>
 
       <Card>
+        <Text style={[typography.caption, { fontWeight: "700", marginBottom: 4 }]}>Category & Priority</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: spacing.sm }}>
+          {CATEGORIES.map((c) => (
+            <Pressable
+              key={c}
+              onPress={() => setCategory(c)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: radius.full,
+                backgroundColor: category === c ? colors.primary : colors.surfaceMuted,
+              }}
+            >
+              <Text style={{ color: category === c ? colors.textOnPrimary : colors.text, fontSize: 12, fontWeight: "600" }}>
+                {c.replace("_", " ")}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={{ flexDirection: "row", gap: 6, marginBottom: spacing.sm }}>
+          {PRIORITIES.map((p) => (
+            <Pressable
+              key={p}
+              onPress={() => setPriority(p)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: radius.full,
+                backgroundColor: priority === p ? colors.primaryDark : colors.surfaceMuted,
+              }}
+            >
+              <Text style={{ color: priority === p ? colors.textOnPrimary : colors.text, fontSize: 12, fontWeight: "600" }}>
+                Priority: {p}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
         <Controller
           control={control}
           name="subject"
@@ -89,6 +148,10 @@ export default function SharedSupportScreen() {
             />
           )}
         />
+        {voiceNote ? <Text style={[typography.caption, { marginBottom: spacing.xs }]}>{voiceNote}</Text> : null}
+        <View style={{ marginBottom: spacing.xs }}>
+          <Button title="🎤 Voice Describe Issue" variant="outline" onPress={handleVoiceDescription} />
+        </View>
         <Button
           title="Submit Support Ticket"
           onPress={handleSubmit((vals) => createMutation.mutate(vals))}

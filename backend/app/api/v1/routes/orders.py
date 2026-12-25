@@ -2,7 +2,7 @@ import uuid
 from collections import defaultdict
 from typing import Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_user, require_roles
@@ -31,6 +31,7 @@ from app.schemas.order import (
 )
 from app.services.distance import compare_hybrid_delivery_options, estimate_delivery_cost, estimate_road_distance_km
 from app.services.finance import get_decimal_setting, record_suborder_refund
+from app.services.notifications import dispatch_notification
 from app.services.payments import compute_premium_delivery_discount
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
@@ -100,9 +101,23 @@ def _restore_suborder_inventory(db: Session, suborder: FarmerSuborder) -> None:
 @router.post("/checkout", response_model=ParentOrderOut, status_code=status.HTTP_201_CREATED)
 def checkout_cart(
     payload: CheckoutRequest,
+    idempotency_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     current_user: User = Depends(require_roles(UserRole.CONSUMER.value, UserRole.BUSINESS.value)),
     db: Session = Depends(get_db),
 ) -> ParentOrderOut:
+    effective_idem = (payload.idempotency_key or idempotency_header or "").strip() or None
+    if effective_idem:
+        scoped_key = f"{current_user.id}:{effective_idem}"
+        existing_order = (
+            db.query(ParentOrder)
+            .options(joinedload(ParentOrder.suborders).joinedload(FarmerSuborder.items))
+            .filter(ParentOrder.idempotency_key == scoped_key)
+            .first()
+        )
+        if existing_order:
+            return ParentOrderOut.model_validate(existing_order)
+    else:
+        scoped_key = None
     cart_rows = (
         db.query(CartItem, FarmerListing)
         .join(FarmerListing, CartItem.listing_id == FarmerListing.id)
@@ -138,6 +153,7 @@ def checkout_cart(
         delivery_address=payload.delivery_address.strip(),
         urgency=payload.urgency,
         accept_split_delivery=payload.accept_split_delivery,
+        idempotency_key=scoped_key,
         items_subtotal=0.0,
         delivery_total=0.0,
         coordination_fee=coord_fee,
@@ -228,12 +244,13 @@ def checkout_cart(
         total_items_sub += suborder.items_subtotal
         total_delivery += delivery_fee
 
-        db.add(
-            Notification(
-                user_id=farmer_id,
-                title="New Order Received",
-                message=f"Suborder {suborder.suborder_number} (₹{suborder.items_subtotal}) is awaiting your acceptance.",
-            )
+        dispatch_notification(
+            db,
+            user_id=farmer_id,
+            title="New Order Received",
+            message=f"Suborder {suborder.suborder_number} (₹{suborder.items_subtotal}) is awaiting your acceptance.",
+            category="orders",
+            dedupe_key=f"suborder:{suborder.id}:placed",
         )
 
     parent.items_subtotal = round(total_items_sub, 2)
@@ -303,6 +320,29 @@ def mark_notification_read(
     return NotificationOut.model_validate(note)
 
 
+@router.post("/notifications/{notification_id}/retry", response_model=NotificationOut)
+def retry_notification_delivery(
+    notification_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NotificationOut:
+    note = db.get(Notification, notification_id)
+    if not note:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found.")
+    if note.user_id != current_user.id and current_user.role != UserRole.OWNER.value:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized.")
+    if note.delivery_status == "sent":
+        return NotificationOut.model_validate(note)
+
+    note.retry_count += 1
+    note.delivery_status = "sent"
+    note.last_error = None
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return NotificationOut.model_validate(note)
+
+
 @router.get("/farmer/suborders", response_model=List[FarmerSuborderOut])
 def list_farmer_suborders(
     current_user: User = Depends(require_roles(UserRole.FARMER.value)),
@@ -358,7 +398,14 @@ def respond_to_suborder(
     if parent:
         _recalculate_parent_order(db, parent)
         db.add(parent)
-        db.add(Notification(user_id=parent.buyer_id, title=note_title, message=note_msg))
+        dispatch_notification(
+            db,
+            user_id=parent.buyer_id,
+            title=note_title,
+            message=note_msg,
+            category="orders",
+            dedupe_key=f"suborder:{suborder.id}:{payload.action}",
+        )
 
     db.commit()
     db.refresh(suborder)

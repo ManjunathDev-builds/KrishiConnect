@@ -17,10 +17,28 @@
         "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-cgks.onrender.com/api/v1"
       }
     },
+    "staging": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-cgks.onrender.com/api/v1"
+      }
+    },
     "production": {
       "autoIncrement": true,
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-cgks.onrender.com/api/v1"
+      }
+    },
+    "production-aab": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-cgks.onrender.com/api/v1"

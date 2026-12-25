@@ -116,6 +116,20 @@ export default function BusinessDashboard() {
     },
   });
 
+  const renewSubMutation = useMutation({
+    mutationFn: () =>
+      apiRequest<BusinessSubscriptionOut>("/business/subscription/renew-sandbox", {
+        method: "POST",
+        token: accessToken,
+        body: JSON.stringify({ approved: true, auto_renew: true, billing_period: "monthly" }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["business", "subscription-me"] });
+      setOrderNotice("Business Pro Monthly subscription renewed (Sandbox).");
+    },
+    onError: (err) => setErrorMsg(err instanceof ApiError ? err.message : "Could not renew subscription."),
+  });
+
   const { control, handleSubmit, reset, formState: { errors } } = useForm<BulkForm>({
     resolver: zodResolver(bulkSchema),
     defaultValues: { product_name: "", required_quantity: 100, delivery_location: "Bengaluru" },
@@ -197,6 +211,12 @@ export default function BusinessDashboard() {
             onPress={() => router.push("/(business)/orders")}
           />
           <Button
+            title="Analytics"
+            icon="bar-chart-outline"
+            variant="outline"
+            onPress={() => router.push("/analytics")}
+          />
+          <Button
             title="Business Profile"
             icon="business-outline"
             variant="outline"
@@ -227,6 +247,18 @@ export default function BusinessDashboard() {
                 variant="outline"
                 onPress={() => cancelSubMutation.mutate()}
                 loading={cancelSubMutation.isPending}
+              />
+            </View>
+          ) : mySubQuery.data ? (
+            <View style={{ gap: spacing.xs }}>
+              <Text style={{ color: colors.warning, fontWeight: "700" }}>
+                Status: {mySubQuery.data.status} • Expired/Ended: {mySubQuery.data.expires_at?.slice(0, 10) || "—"}
+              </Text>
+              <Button
+                title={`Renew Subscription ₹${subPlanQuery.data?.monthly_price_inr ?? 499}/mo (Sandbox)`}
+                variant="secondary"
+                onPress={() => renewSubMutation.mutate()}
+                loading={renewSubMutation.isPending}
               />
             </View>
           ) : (

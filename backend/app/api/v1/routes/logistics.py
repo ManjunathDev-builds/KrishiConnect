@@ -1,6 +1,7 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_roles
@@ -8,8 +9,8 @@ from app.api.v1.routes.orders import _recalculate_parent_order
 from app.db.seed import seed_default_centres
 from app.db.session import get_db
 from app.models.logistics import CollectionCentre, Delivery, DeliveryMode, Vehicle
-from app.models.order import FarmerSuborder, Notification, ParentOrder, SuborderStatus
-from app.models.user import User, UserRole
+from app.models.order import FarmerSuborder, Notification, OrderItem, ParentOrder, SuborderStatus
+from app.models.user import LogisticsPartnerProfile, User, UserRole
 from app.schemas.logistics import (
     AvailableDeliveryJobOut,
     ClaimDeliveryRequest,
@@ -28,6 +29,7 @@ from app.services.distance import (
     estimate_road_distance_km,
 )
 from app.services.finance import get_decimal_setting, settle_suborder_completion
+from app.services.notifications import dispatch_notification
 
 router = APIRouter(prefix="/logistics", tags=["Logistics"])
 
@@ -108,12 +110,37 @@ def register_vehicle(
     return VehicleOut.model_validate(vehicle)
 
 
+class AvailabilityUpdate(BaseModel):
+    is_available: bool
+
+
+@router.patch("/availability")
+def update_partner_availability(
+    payload: AvailabilityUpdate,
+    current_user: User = Depends(require_roles(UserRole.LOGISTICS.value)),
+    db: Session = Depends(get_db),
+):
+    profile = (
+        db.query(LogisticsPartnerProfile)
+        .filter(LogisticsPartnerProfile.user_id == current_user.id)
+        .first()
+    )
+    if not profile:
+        profile = LogisticsPartnerProfile(user_id=current_user.id, is_available=payload.is_available)
+    else:
+        profile.is_available = payload.is_available
+    db.add(profile)
+    db.commit()
+    return {"is_available": profile.is_available}
+
+
 @router.get("/available-jobs", response_model=List[AvailableDeliveryJobOut])
 def list_available_jobs(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     _: User = Depends(require_roles(UserRole.LOGISTICS.value)),
     db: Session = Depends(get_db),
 ) -> List[AvailableDeliveryJobOut]:
-    assigned_sub_ids = {row[0] for row in db.query(Delivery.suborder_id).all()}
     eligible_statuses = [
         SuborderStatus.FARMER_ACCEPTED.value,
         SuborderStatus.PREPARING_FOR_PICKUP.value,
@@ -121,15 +148,28 @@ def list_available_jobs(
     rows = (
         db.query(FarmerSuborder, ParentOrder)
         .join(ParentOrder, FarmerSuborder.parent_order_id == ParentOrder.id)
-        .filter(FarmerSuborder.status.in_(eligible_statuses))
+        .outerjoin(Delivery, Delivery.suborder_id == FarmerSuborder.id)
+        .filter(FarmerSuborder.status.in_(eligible_statuses), Delivery.id.is_(None))
         .order_by(FarmerSuborder.created_at.asc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
+    if not rows:
+        return []
+
+    sub_ids = [sub.id for sub, _ in rows]
+    weight_rows = (
+        db.query(OrderItem.suborder_id, func.coalesce(func.sum(OrderItem.quantity), 0.0))
+        .filter(OrderItem.suborder_id.in_(sub_ids))
+        .group_by(OrderItem.suborder_id)
+        .all()
+    )
+    weight_map = {sid: float(total_w) for sid, total_w in weight_rows}
 
     jobs: List[AvailableDeliveryJobOut] = []
     for sub, parent in rows:
-        if sub.id in assigned_sub_ids:
-            continue
+        weight_kg = weight_map.get(sub.id, 0.0)
         dist_km = estimate_road_distance_km(sub.pickup_location, parent.delivery_address)
         rec_mode = DeliveryMode.COLLECTION_CENTRE.value if dist_km > 40 else DeliveryMode.DIRECT.value
         earnings = round(sub.delivery_fee * 0.85, 2)
@@ -140,6 +180,7 @@ def list_available_jobs(
                 pickup_location=sub.pickup_location,
                 dropoff_location=parent.delivery_address,
                 estimated_distance_km=dist_km,
+                total_weight_kg=round(weight_kg, 2),
                 recommended_mode=rec_mode,
                 estimated_earnings=earnings,
                 suborder_status=sub.status,
@@ -155,6 +196,17 @@ def claim_delivery_job(
     current_user: User = Depends(require_roles(UserRole.LOGISTICS.value)),
     db: Session = Depends(get_db),
 ) -> DeliveryOut:
+    partner_profile = (
+        db.query(LogisticsPartnerProfile)
+        .filter(LogisticsPartnerProfile.user_id == current_user.id)
+        .first()
+    )
+    if partner_profile and not partner_profile.is_available:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your availability is currently paused. Enable availability before claiming jobs.",
+        )
+
     sub = db.get(FarmerSuborder, suborder_id)
     if not sub:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Suborder not found.")
@@ -170,10 +222,16 @@ def claim_delivery_job(
     if db.query(Delivery).filter(Delivery.suborder_id == sub.id).first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Delivery job already claimed.")
 
+    suborder_weight_kg = sum(i.quantity for i in db.query(OrderItem).filter(OrderItem.suborder_id == sub.id).all())
     if payload.vehicle_id:
         vehicle = db.get(Vehicle, payload.vehicle_id)
-        if not vehicle or vehicle.partner_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid vehicle.")
+        if not vehicle or vehicle.partner_id != current_user.id or not vehicle.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or inactive vehicle.")
+        if vehicle.capacity_kg < suborder_weight_kg:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Vehicle capacity ({vehicle.capacity_kg} kg) is less than load ({suborder_weight_kg} kg).",
+            )
 
     if payload.collection_centre_id:
         centre = db.get(CollectionCentre, payload.collection_centre_id)
@@ -220,6 +278,17 @@ def list_my_deliveries(
     return [DeliveryOut.model_validate(r) for r in rows]
 
 
+VALID_DELIVERY_TRANSITIONS = {
+    "assigned": {"picked_up", "at_collection_centre", "in_transit", "out_for_delivery", "delivered", "failed"},
+    "picked_up": {"at_collection_centre", "in_transit", "out_for_delivery", "delivered", "failed"},
+    "at_collection_centre": {"in_transit", "out_for_delivery", "delivered", "failed"},
+    "in_transit": {"out_for_delivery", "delivered", "failed"},
+    "out_for_delivery": {"delivered", "failed"},
+    "delivered": set(),
+    "failed": set(),
+}
+
+
 @router.patch("/deliveries/{delivery_id}/stage", response_model=DeliveryOut)
 def update_delivery_stage(
     delivery_id: str,
@@ -233,15 +302,22 @@ def update_delivery_stage(
     if delivery.partner_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized.")
 
+    allowed_next = VALID_DELIVERY_TRANSITIONS.get(delivery.stage, set())
+    if payload.stage not in allowed_next:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot transition delivery from '{delivery.stage}' to '{payload.stage}'.",
+        )
+
     delivery.stage = payload.stage
     if payload.stage == "picked_up" and payload.proof_note:
         delivery.pickup_proof_note = payload.proof_note
-    elif payload.stage == "delivered" and payload.proof_note:
+    elif payload.stage in ("delivered", "failed") and payload.proof_note:
         delivery.delivery_proof_note = payload.proof_note
 
     sub = db.get(FarmerSuborder, delivery.suborder_id)
     if sub:
-        sub.status = payload.stage
+        sub.status = "delivery_failed" if payload.stage == "failed" else payload.stage
         db.add(sub)
         db.flush()
         parent = db.get(ParentOrder, sub.parent_order_id)
@@ -250,15 +326,49 @@ def update_delivery_stage(
             db.add(parent)
             if payload.stage == "delivered":
                 settle_suborder_completion(db, parent, sub)
-                db.add(
-                    Notification(
-                        user_id=parent.buyer_id,
-                        title="Order Delivered",
-                        message=f"Suborder {sub.suborder_number} has been delivered.",
-                    )
+                dispatch_notification(
+                    db,
+                    user_id=parent.buyer_id,
+                    title="Order Delivered",
+                    message=f"Suborder {sub.suborder_number} has been delivered.",
+                    category="delivery",
+                    dedupe_key=f"suborder:{sub.id}:delivered",
+                )
+            elif payload.stage == "failed":
+                dispatch_notification(
+                    db,
+                    user_id=parent.buyer_id,
+                    title="Delivery Failed",
+                    message=f"Delivery failed for {sub.suborder_number}: {payload.proof_note or 'Pending reassignment or refund.'}",
+                    category="delivery",
                 )
 
     db.add(delivery)
     db.commit()
     db.refresh(delivery)
     return DeliveryOut.model_validate(delivery)
+
+
+@router.post("/deliveries/{delivery_id}/release-for-reassignment")
+def release_failed_delivery_for_reassignment(
+    delivery_id: str,
+    _: User = Depends(require_roles(UserRole.OWNER.value)),
+    db: Session = Depends(get_db),
+):
+    delivery = db.get(Delivery, delivery_id)
+    if not delivery:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Delivery not found.")
+    if delivery.stage != "failed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only failed deliveries can be released for reassignment.",
+        )
+
+    sub = db.get(FarmerSuborder, delivery.suborder_id)
+    if sub:
+        sub.status = SuborderStatus.PREPARING_FOR_PICKUP.value
+        db.add(sub)
+
+    db.delete(delivery)
+    db.commit()
+    return {"released": True, "suborder_id": delivery.suborder_id}

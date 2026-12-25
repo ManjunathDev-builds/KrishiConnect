@@ -28,6 +28,8 @@ interface SmartMatchAllocation {
   items_cost: number;
   estimated_distance_km: number;
   estimated_delivery_fee: number;
+  meets_deadline?: boolean;
+  match_reason?: string;
 }
 
 interface FarmerMatchOption {
@@ -47,6 +49,8 @@ interface FarmerMatchOption {
   items_cost: number;
   total_cost: number;
   can_fulfill_full_quantity: boolean;
+  meets_deadline?: boolean;
+  match_reason?: string;
 }
 
 interface DemandMatchResponse {
@@ -67,6 +71,7 @@ interface DemandMatchResponse {
     allocations: SmartMatchAllocation[];
   };
   choose_farmer_options: FarmerMatchOption[];
+  alternatives?: FarmerMatchOption[];
   warnings: string[];
 }
 
@@ -187,7 +192,31 @@ export default function DemandMatchScreen() {
               <Card elevated style={{ gap: spacing.sm }}>
                 <Text style={typography.heading}>Smart Match Recommendation</Text>
                 {data.smart_match.allocations.length === 0 ? (
-                  <Text style={typography.caption}>No matching farmer listings found.</Text>
+                  <View style={{ gap: spacing.xs }}>
+                    <Text style={typography.caption}>No exact matching farmer listings found.</Text>
+                    {(data.alternatives || []).length > 0 ? (
+                      <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+                        <Text style={typography.subheading}>Suggested Alternatives</Text>
+                        {(data.alternatives || []).map((alt) => (
+                          <View key={alt.listing_id} style={styles.allocRow}>
+                            <Text style={typography.subheading}>
+                              {alt.product_name} — {alt.farmer_name} (₹{alt.asking_price}/{alt.unit})
+                            </Text>
+                            <Text style={typography.caption}>
+                              {alt.quality_grade.toUpperCase()} • {alt.available_quantity} {alt.unit} • {alt.match_reason}
+                            </Text>
+                            <Button
+                              title={`Select Alternative (${alt.suggested_quantity} ${alt.unit})`}
+                              variant="outline"
+                              onPress={() =>
+                                confirmMutation.mutate([{ listing_id: alt.listing_id, quantity: alt.suggested_quantity }])
+                              }
+                            />
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
                 ) : (
                   <>
                     {data.smart_match.allocations.map((alloc) => (
@@ -205,6 +234,11 @@ export default function DemandMatchScreen() {
                           ₹{alloc.asking_price}/{alloc.unit} • Items: ₹{alloc.items_cost} • Est. Distance:{" "}
                           {alloc.estimated_distance_km} km • Est. Delivery: ₹{alloc.estimated_delivery_fee}
                         </Text>
+                        {alloc.match_reason ? (
+                          <Text style={[typography.caption, { color: colors.primaryDark }]}>
+                            Why recommended: {alloc.match_reason}
+                          </Text>
+                        ) : null}
                       </View>
                     ))}
 
@@ -268,6 +302,9 @@ export default function DemandMatchScreen() {
                     <Text style={typography.body}>
                       For {opt.suggested_quantity} {opt.unit}: Total ₹{opt.total_cost}
                     </Text>
+                    {opt.match_reason ? (
+                      <Text style={[typography.caption, { color: colors.primaryDark }]}>{opt.match_reason}</Text>
+                    ) : null}
                     <Button
                       title={`Select ${opt.farmer_name} (${opt.suggested_quantity} ${opt.unit})`}
                       icon="person-add-outline"

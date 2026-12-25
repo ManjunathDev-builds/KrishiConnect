@@ -1,82 +1,76 @@
 # KrishiConnect
 
-An intelligent, demand-driven agricultural marketplace connecting **Farmers**, **Consumers**, **Business Buyers**, and **Logistics Partners** — starting with a Karnataka pilot and designed to scale across India.
+KrishiConnect is a demand-driven agricultural marketplace connecting **Farmers**, **Consumers**, **Business Buyers (B2B)**, **Logistics Partners**, and **Platform Owners** across Karnataka, with a clean path to pan-India expansion.
 
 ## Architecture
 
-```
-krishiconnect/
-├── backend/                 # FastAPI + SQLAlchemy + Alembic + Pytest
-│   ├── alembic/             # Database migrations
-│   ├── app/
-│   │   ├── api/v1/          # Versioned REST API routes & dependencies
-│   │   ├── core/            # Config, security (JWT, PBKDF2), logging
-│   │   ├── db/              # SQLAlchemy engine, session, base
-│   │   ├── models/          # Relational ORM models (Users, Roles, Profiles, AuditLogs, Settings)
-│   │   ├── schemas/         # Pydantic v2 request/response contracts
-│   │   └── services/        # Business logic & provider abstractions
-│   └── tests/               # Pytest automated test suite
-└── frontend/                # Expo + React Native + React Native Web + TypeScript
-    ├── app/                 # Expo Router file-based navigation & role dashboards
-    ├── components/          # Reusable UI components & agriculture-themed design system
-    ├── lib/                 # API client, auth context, i18n (en, kn, hi), offline draft storage
-    └── theme/               # Design tokens (colors, typography, spacing)
-```
+- **Frontend (`frontend/`)**: Expo SDK 58, React Native, React Native Web, TypeScript, Expo Router, TanStack Query, React Hook Form, Zod, i18next (`en`, `kn`, `hi`).
+- **Backend (`backend/`)**: Python, FastAPI, Pydantic, SQLAlchemy, Alembic, Pytest.
+- **Database**: PostgreSQL (Neon in production; SQLite in-memory for automated tests).
+- **Production Backend**: `https://krishiconnect-api-cgks.onrender.com/api/v1`
 
-## Development Phases & Progress
+## User Roles & Key Workflows
 
-- [x] **Phase 1 — Foundation**: Project architecture, design system, database & Alembic migrations, JWT authentication, role selection, RBAC, Owner bootstrap workflow, i18n (English/Kannada/Hindi), and Phase 1 tests.
-- [x] **Phase 2 — Farmer System**: Farmer onboarding, dashboard, product listing, inventory management.
-- [x] **Phase 3 — Consumer System**: Consumer onboarding, browsing, search & filters, demand submission, cart.
-- [x] **Phase 4 — Matching Engine**: Demand-supply matching, eligibility, price/quality/distance comparison, 3 purchasing modes.
-- [x] **Phase 5 — Order Management**: Checkout, parent orders, farmer suborders, acceptance, cancellation, tracking.
-- [x] **Phase 6 — Logistics**: Logistics dashboard, route/cost estimates, collection centres, regional hubs, consolidated delivery.
-- [x] **Phase 7 — FarmTrust**: Product-lot verification requests, inspection workflow, transparent verification badges.
-- [x] **Phase 8 — AI Agriculture**: AI Crop Doctor, image analysis, voice & multilingual support.
-- [x] **Phase 9 — Business & Revenue**: B2B procurement, bulk quotations, Consumer Premium, revenue config, payment abstraction.
-- [x] **Phase 10 — Owner & Production Readiness**: Super Admin analytics, user management, security review, deployment prep.
+| Role | Route | Core Capabilities |
+| :--- | :--- | :--- |
+| **Farmer** | `/(farmer)` | Profile, product listings with DB-persisted images, inventory, order accept/reject, 3% commission & net payout tracking, FarmTrust verification requests, AI Crop Doctor, voice input, sales analytics & CSV export |
+| **Consumer** | `/(consumer)` | Marketplace search & voice search, offline catalog cache, demand submission, Smart Match / Choose Your Farmer / Custom Combination, multi-farmer cart with hybrid delivery quotes & split approval, order tracking, verified-purchase reviews, Consumer Premium |
+| **Business Buyer** | `/(business)` | Bulk procurement requests, multi-farmer B2B quotations & PO checkout, B2B Pro monthly/annual subscription management, supplier analytics |
+| **Logistics Partner** | `/(logistics)` | Vehicle registration & capacity, availability toggle, job claiming, forward-only delivery stage updates, failed-delivery reporting, earnings & completion analytics |
+| **Platform Owner** | `/(owner)` | Platform overview, user status, Trust & Safety flags, Privacy deletion review, Collection Centres & Hubs, FarmTrust lot inspection, Business Subscriptions expiry tracking, Financial P&L & immutable ledger + CSV export, Operations & Health monitoring, prospective revenue settings, support tickets |
 
-## Setup & Run Instructions
+## Local Setup
 
-### 1. Backend (FastAPI)
-
+### Backend
 ```powershell
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
-
-# Run database migrations
-alembic upgrade head
-
-# Bootstrap the initial Platform Owner (Super Admin) account
-python -m app.cli create-owner --email owner@krishiconnect.in --name "KrishiConnect Admin" --password "<your-strong-password>"
-
-# Start the API server
-uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Run backend tests:
+Create the initial Platform Owner account via CLI (never via public registration):
 ```powershell
-cd backend
-.\.venv\Scripts\pytest
+python -m app.cli create-owner --email "<owner-email>" --name "<Owner Name>"
 ```
 
-### 2. Frontend (Expo / React Native Web)
-
+### Frontend
 ```powershell
 cd frontend
 npm install
-copy .env.example .env
-npx expo start --web
+npx expo start
 ```
 
-## External Services & API Keys
+## Environment Variables (No Secrets Included)
 
-Phase 1 runs completely locally with zero external API keys required (using SQLite by default or PostgreSQL via `DATABASE_URL`). Future phases will introduce optional provider-abstracted keys for:
-- PostgreSQL / Supabase (`DATABASE_URL`)
-- AI Crop Doctor (`AI_PROVIDER`, `GEMINI_API_KEY` / `OPENAI_API_KEY`)
-- Maps & Distance (`MAPS_PROVIDER`, `GOOGLE_MAPS_API_KEY`)
-- Payments (`PAYMENT_PROVIDER`, `RAZORPAY_KEY_ID` — sandbox first)
-- Notifications (`NOTIFICATION_PROVIDER`)
+### Backend (`backend/.env`)
+- `APP_ENV`: `development` | `staging` | `production`
+- `DEBUG`: `true` in development, `false` in production (disables `/docs` and `/redoc`)
+- `DATABASE_URL`: PostgreSQL connection string
+- `SECRET_KEY`: Strong 32+ character random JWT signing key (enforced at startup in production)
+- `CORS_ORIGINS`: Comma-separated allowed web origins (e.g. `https://app.krishiconnect.in`)
+- `AI_PROVIDER`: `local` (default) or external provider name
+- `AI_API_KEY`: Optional backend-only external AI key
+
+### Frontend (`frontend/.env` / `frontend/eas.json`)
+- `EXPO_PUBLIC_API_URL`: `https://krishiconnect-api-cgks.onrender.com/api/v1`
+
+## API Overview
+- `GET /health` & `GET /ready` — Service health and DB readiness probes
+- `/api/v1/auth/*` — Registration (public roles only), login, token refresh (rate-limited)
+- `/api/v1/farmer/*`, `/api/v1/marketplace/*`, `/api/v1/consumer/*`, `/api/v1/matching/*`
+- `/api/v1/orders/*` — Idempotent checkout, parent/suborder tracking, notifications & retry, Owner refunds
+- `/api/v1/logistics/*` — Hybrid delivery quotes, vehicle capacity checks, stage transitions, reassignment
+- `/api/v1/farmtrust/*` — Lot-level verification requests & Owner inspections
+- `/api/v1/business/*` — B2B demands, matching, monthly/annual subscription lifecycle
+- `/api/v1/analytics/*` — Role-scoped Farmer, Consumer, Business, and Logistics analytics
+- `/api/v1/owner/*` — Super Admin analytics, financial ledger, CSV export, settings history, Trust & Safety flags
+
+## Further Documentation
+- [Deployment & Release Guide](docs/DEPLOYMENT_AND_RELEASE.md)
+- [Database Backup & Recovery Guide](backend/docs/BACKUP_AND_RECOVERY.md)
+- [Incident Response & Recovery Runbook](docs/INCIDENT_RECOVERY_RUNBOOK.md)
+- [Final Verification Plan](docs/FINAL_VERIFICATION_PLAN.md)
+- [Final Security & Deployment Checklist](docs/FINAL_SECURITY_DEPLOYMENT_CHECKLIST.md)
+- [Changelog](CHANGELOG.md)

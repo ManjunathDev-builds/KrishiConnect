@@ -64,8 +64,8 @@ class BusinessSubscription(Base):
     monthly_price_inr: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=Decimal("499.00"))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active_sandbox", index=True)
     auto_renew: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

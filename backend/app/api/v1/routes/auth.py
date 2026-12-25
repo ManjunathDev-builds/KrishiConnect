@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.rate_limit import enforce_auth_rate_limit
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -43,7 +44,12 @@ def _create_role_profile(db: Session, user: User) -> None:
         db.add(LogisticsPartnerProfile(user_id=user.id, service_area_district=user.district))
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
     role_enum = UserRole(payload.role)
     if role_enum not in PUBLIC_REGISTRATION_ROLES:
@@ -96,7 +102,11 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> TokenRe
     )
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     identifier = payload.identifier.strip()
     user = (

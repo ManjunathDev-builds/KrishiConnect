@@ -1,16 +1,17 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db
+from app.models.audit import AuditLog
 from app.models.order import FarmerSuborder, ParentOrder, ParentOrderStatus, SuborderStatus
 from app.models.revenue import Review
-from app.models.user import User
+from app.models.user import User, UserRole
 
 router = APIRouter(prefix="/reviews", tags=["Trust & Reviews"])
 
@@ -157,3 +158,62 @@ def list_user_reviews(user_id: str, db: Session = Depends(get_db)) -> List[Revie
         )
         for rev, reviewer_name, order_number in rows
     ]
+
+
+class ReviewReportRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ReviewModerateRequest(BaseModel):
+    action: Literal["unflag", "keep_hidden"]
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.post("/{review_id}/report")
+def report_review(
+    review_id: str,
+    payload: ReviewReportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rev = db.get(Review, review_id)
+    if not rev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+    rev.is_flagged = True
+    db.add(rev)
+    db.add(
+        AuditLog(
+            actor_id=current_user.id,
+            action="review.reported",
+            target_type="review",
+            target_id=rev.id,
+            details=payload.reason.strip(),
+        )
+    )
+    db.commit()
+    return {"id": rev.id, "is_flagged": rev.is_flagged}
+
+
+@router.patch("/{review_id}/moderate")
+def moderate_review(
+    review_id: str,
+    payload: ReviewModerateRequest,
+    owner: User = Depends(require_roles(UserRole.OWNER.value)),
+    db: Session = Depends(get_db),
+):
+    rev = db.get(Review, review_id)
+    if not rev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found.")
+    rev.is_flagged = payload.action == "keep_hidden"
+    db.add(rev)
+    db.add(
+        AuditLog(
+            actor_id=owner.id,
+            action="review.moderated",
+            target_type="review",
+            target_id=rev.id,
+            details=f"{payload.action}: {payload.notes or ''}",
+        )
+    )
+    db.commit()
+    return {"id": rev.id, "is_flagged": rev.is_flagged}

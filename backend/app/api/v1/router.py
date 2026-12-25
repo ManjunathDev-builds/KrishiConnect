@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1.routes import (
     ai,
+    analytics,
     auth,
     business,
     categories,
@@ -11,9 +12,12 @@ from app.api.v1.routes import (
     logistics,
     marketplace,
     matching,
+    monitoring,
+    notifications,
     orders,
     owner,
     premium,
+    privacy,
     reviews,
     support,
     uploads,
@@ -38,3 +42,7 @@ api_router.include_router(support.router)
 api_router.include_router(uploads.router)
 api_router.include_router(users.router)
 api_router.include_router(owner.router)
+api_router.include_router(analytics.router)
+api_router.include_router(notifications.router)
+api_router.include_router(privacy.router)
+api_router.include_router(monitoring.router)

@@ -2,11 +2,14 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
+from app.db.session import get_db
+from app.models.product import ProductImage
 from app.models.user import User, UserRole
 
 router = APIRouter(prefix="/uploads", tags=["Uploads"])
@@ -42,7 +45,8 @@ class ImageUploadOut(BaseModel):
 @router.post("/product-image", response_model=ImageUploadOut, status_code=status.HTTP_201_CREATED)
 async def upload_product_image(
     file: UploadFile = File(...),
-    _: User = Depends(require_roles(UserRole.FARMER.value, UserRole.OWNER.value)),
+    current_user: User = Depends(require_roles(UserRole.FARMER.value, UserRole.OWNER.value)),
+    db: Session = Depends(get_db),
 ) -> ImageUploadOut:
     content_type = (file.content_type or "").lower()
     if content_type not in ALLOWED_MIME_TO_EXT:
@@ -65,10 +69,17 @@ async def upload_product_image(
             detail="File content is not a valid JPEG, PNG, or WebP image.",
         )
 
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ext_to_mime = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
     filename = f"{uuid.uuid4().hex}.{detected_ext}"
-    target_path = UPLOAD_DIR / filename
-    target_path.write_bytes(data)
+    db_image = ProductImage(
+        filename=filename,
+        content_type=ext_to_mime[detected_ext],
+        data=data,
+        size_bytes=len(data),
+        uploader_id=current_user.id,
+    )
+    db.add(db_image)
+    db.commit()
 
     return ImageUploadOut(
         filename=filename,
@@ -78,9 +89,12 @@ async def upload_product_image(
 
 
 @router.get("/products/{filename}")
-def get_product_image(filename: str):
+def get_product_image(filename: str, db: Session = Depends(get_db)):
     if not SAFE_FILENAME_RE.match(filename):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename.")
+    db_image = db.query(ProductImage).filter(ProductImage.filename == filename).first()
+    if db_image:
+        return Response(content=db_image.data, media_type=db_image.content_type)
     path = UPLOAD_DIR / filename
     if not path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found.")

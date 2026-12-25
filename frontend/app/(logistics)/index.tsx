@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import React from "react";
+import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
@@ -34,6 +34,7 @@ interface DeliveryOut {
   estimated_distance_km: number;
   partner_earnings: number;
   stage: string;
+  tracking_note?: string;
 }
 
 const NEXT_STAGE: Record<string, { stage: string; label: string }> = {
@@ -49,6 +50,32 @@ export default function LogisticsDashboard() {
   const { accessToken } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [isAvailable, setIsAvailable] = useState(true);
+
+  const availabilityMutation = useMutation({
+    mutationFn: (nextAvailable: boolean) =>
+      apiRequest("/logistics/availability", {
+        method: "PATCH",
+        token: accessToken,
+        body: JSON.stringify({ is_available: nextAvailable }),
+      }),
+    onSuccess: (_, nextAvailable) => {
+      setIsAvailable(nextAvailable);
+    },
+  });
+
+  const releaseMutation = useMutation({
+    mutationFn: (id: string) =>
+      apiRequest(`/logistics/deliveries/${id}/release-for-reassignment`, {
+        method: "POST",
+        token: accessToken,
+        body: JSON.stringify({ reason: "Released by partner from mobile dashboard" }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["logistics", "jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["logistics", "deliveries"] });
+    },
+  });
 
   const jobsQuery = useQuery({
     queryKey: ["logistics", "jobs"],
@@ -99,10 +126,23 @@ export default function LogisticsDashboard() {
       >
         <View style={styles.actionsRow}>
           <Button
+            title={isAvailable ? "Status: Available" : "Status: Offline"}
+            icon={isAvailable ? "radio-button-on-outline" : "radio-button-off-outline"}
+            variant={isAvailable ? "primary" : "outline"}
+            onPress={() => availabilityMutation.mutate(!isAvailable)}
+            loading={availabilityMutation.isPending}
+          />
+          <Button
             title="Manage Vehicles"
             icon="car-outline"
             variant="secondary"
             onPress={() => router.push("/(logistics)/vehicles")}
+          />
+          <Button
+            title="Delivery Analytics"
+            icon="bar-chart-outline"
+            variant="outline"
+            onPress={() => router.push("/analytics")}
           />
         </View>
 
@@ -169,19 +209,41 @@ export default function LogisticsDashboard() {
                       {d.pickup_location} → {d.dropoff_location}
                     </Text>
                     <Text style={typography.caption}>
-                      Mode: {d.delivery_mode} • Earnings: ₹{d.partner_earnings}
+                      Mode: {d.delivery_mode} • Earnings: ₹{d.partner_earnings} •{" "}
+                      {d.tracking_note || "Estimated / simulated tracking (live GPS not configured)"}
                     </Text>
-                    <Badge label={d.stage.replace(/_/g, " ")} tone={d.stage === "delivered" ? "green" : "amber"} />
-                  </View>
-                  {next ? (
-                    <Button
-                      title={next.label}
-                      icon="arrow-forward-circle-outline"
-                      variant="secondary"
-                      onPress={() => stageMutation.mutate({ id: d.id, stage: next.stage })}
-                      loading={stageMutation.isPending}
+                    <Badge
+                      label={d.stage.replace(/_/g, " ")}
+                      tone={d.stage === "delivered" ? "green" : d.stage === "failed" ? "red" : "amber"}
                     />
-                  ) : null}
+                  </View>
+                  <View style={{ gap: spacing.xs }}>
+                    {next ? (
+                      <Button
+                        title={next.label}
+                        icon="arrow-forward-circle-outline"
+                        variant="secondary"
+                        onPress={() => stageMutation.mutate({ id: d.id, stage: next.stage })}
+                        loading={stageMutation.isPending}
+                      />
+                    ) : null}
+                    {d.stage === "assigned" ? (
+                      <Button
+                        title="Release Job"
+                        variant="outline"
+                        onPress={() => releaseMutation.mutate(d.id)}
+                        loading={releaseMutation.isPending}
+                      />
+                    ) : null}
+                    {d.stage !== "delivered" && d.stage !== "failed" ? (
+                      <Button
+                        title="Mark Failed"
+                        variant="danger"
+                        onPress={() => stageMutation.mutate({ id: d.id, stage: "failed" })}
+                        loading={stageMutation.isPending}
+                      />
+                    ) : null}
+                  </View>
                 </View>
               );
             })

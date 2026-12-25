@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { useAuth } from "@/lib/auth";
+import { useOnlineStatus } from "@/lib/offline";
 import { colors, radius, shadows, spacing, typography } from "@/theme/tokens";
 
 interface RoleDashboardShellProps {
@@ -21,6 +22,7 @@ export function RoleDashboardShell({ title, roleLabel, subtitle, children }: Rol
   const { t } = useTranslation();
   const { user, signOut } = useAuth();
   const router = useRouter();
+  const isOnline = useOnlineStatus();
 
   return (
     <View style={styles.root}>
@@ -40,21 +42,38 @@ export function RoleDashboardShell({ title, roleLabel, subtitle, children }: Rol
           <View style={styles.navActions}>
             <LanguageSwitcher />
             <Button
-              title="Alerts"
+              title={t("nav.alerts")}
               icon="notifications-outline"
               variant="secondary"
               onPress={() => router.push("/notifications" as never)}
             />
             <Button
-              title="Support"
+              title={t("nav.support")}
               icon="help-circle-outline"
               variant="outline"
               onPress={() => router.push("/support" as never)}
+            />
+            <Button
+              title="Privacy"
+              icon="lock-closed-outline"
+              variant="outline"
+              onPress={() => router.push("/privacy" as never)}
             />
             <Button title={t("logout")} icon="log-out-outline" variant="outline" onPress={signOut} />
           </View>
         </View>
       </View>
+
+      {!isOnline ? (
+        <View
+          accessibilityRole="alert"
+          style={{ backgroundColor: colors.accentLight, paddingVertical: spacing.xs + 2, paddingHorizontal: spacing.md }}
+        >
+          <Text style={{ color: colors.warning, fontWeight: "700", textAlign: "center", fontSize: 13 }}>
+            {t("offlineBanner")}
+          </Text>
+        </View>
+      ) : null}
 
       <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
         {/* Hero Role Header */}
@@ -68,6 +87,11 @@ export function RoleDashboardShell({ title, roleLabel, subtitle, children }: Rol
                   user?.district ? ` • ${user.district}` : ""
                 }`}
             </Text>
+            {user?.role ? (
+              <Text style={{ color: colors.primaryLight, fontSize: 12, marginTop: 4 }}>
+                {t(`onboarding.${user.role}`)}
+              </Text>
+            ) : null}
           </View>
         </View>
 

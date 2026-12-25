@@ -62,6 +62,7 @@ export default function ConsumerCartScreen() {
   const [deliveryMode, setDeliveryMode] = useState("direct");
   const [acceptSplit, setAcceptSplit] = useState(true);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutIdemKey, setCheckoutIdemKey] = useState(() => `chk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   const cartQuery = useQuery({
     queryKey: ["consumer", "cart"],
@@ -120,9 +121,11 @@ export default function ConsumerCartScreen() {
           urgency: "standard",
           delivery_mode: deliveryMode,
           accept_split_delivery: acceptSplit,
+          idempotency_key: checkoutIdemKey,
         }),
       }),
     onSuccess: () => {
+      setCheckoutIdemKey(`chk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       queryClient.invalidateQueries({ queryKey: ["consumer", "cart"] });
       queryClient.invalidateQueries({ queryKey: ["consumer", "orders"] });
       router.replace("/(consumer)/orders");

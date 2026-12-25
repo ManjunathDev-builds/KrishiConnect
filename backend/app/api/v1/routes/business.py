@@ -1,5 +1,6 @@
-from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,7 +14,12 @@ from app.models.product import ProductCategory
 from app.models.user import BusinessProfile, User, UserRole
 from app.schemas.consumer import DemandCreate, DemandOut
 from app.schemas.matching import DemandMatchResponse
-from app.services.finance import get_decimal_setting, record_ledger_entry
+from app.services.finance import (
+    calculate_subscription_expiry,
+    evaluate_subscription_status,
+    get_decimal_setting,
+    record_ledger_entry,
+)
 from app.services.matching import run_demand_matching
 from app.services.payments import get_payment_provider
 
@@ -154,14 +160,18 @@ class BusinessSubscriptionOut(BaseModel):
     monthly_price_inr: float
     status: str
     auto_renew: bool
-    started_at: datetime
-    expires_at: datetime
+    started_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
     cancelled_at: Optional[datetime] = None
+    days_remaining: Optional[int] = None
+    requires_review: bool = False
+    review_reason: Optional[str] = None
 
 
 class BusinessSubscribeRequest(BaseModel):
     approved: bool = False
     auto_renew: bool = True
+    billing_period: Literal["monthly", "annual"] = "monthly"
 
 
 @router.get("/subscription/plan", response_model=BusinessSubscriptionPlanOut)
@@ -178,6 +188,24 @@ def get_business_subscription_plan(db: Session = Depends(get_db)) -> BusinessSub
     )
 
 
+def _to_business_sub_out(sub: BusinessSubscription) -> BusinessSubscriptionOut:
+    meta = evaluate_subscription_status(sub)
+    return BusinessSubscriptionOut(
+        id=sub.id,
+        user_id=sub.user_id,
+        plan_name=sub.plan_name,
+        monthly_price_inr=float(sub.monthly_price_inr),
+        status=meta["effective_status"],
+        auto_renew=sub.auto_renew,
+        started_at=sub.started_at,
+        expires_at=sub.expires_at,
+        cancelled_at=sub.cancelled_at,
+        days_remaining=meta["days_remaining"],
+        requires_review=meta["requires_review"],
+        review_reason=meta["review_reason"],
+    )
+
+
 @router.get("/subscription/me", response_model=Optional[BusinessSubscriptionOut])
 def get_my_business_subscription(
     current_user: User = Depends(require_roles(UserRole.BUSINESS.value)),
@@ -186,19 +214,18 @@ def get_my_business_subscription(
     sub = (
         db.query(BusinessSubscription)
         .filter(BusinessSubscription.user_id == current_user.id)
-        .order_by(BusinessSubscription.expires_at.desc())
+        .order_by(BusinessSubscription.started_at.desc())
         .first()
     )
     if not sub:
         return None
-    now = datetime.now(timezone.utc)
-    exp = sub.expires_at if sub.expires_at.tzinfo else sub.expires_at.replace(tzinfo=timezone.utc)
-    if sub.status == "active_sandbox" and exp <= now:
+    meta = evaluate_subscription_status(sub)
+    if sub.status == "active_sandbox" and meta["effective_status"] == "expired":
         sub.status = "expired"
         db.add(sub)
         db.commit()
         db.refresh(sub)
-    return BusinessSubscriptionOut.model_validate(sub)
+    return _to_business_sub_out(sub)
 
 
 @router.post("/subscription/subscribe-sandbox", response_model=BusinessSubscriptionOut, status_code=status.HTTP_201_CREATED)
@@ -221,13 +248,15 @@ def subscribe_business_pro_sandbox(
         )
         .first()
     )
-    if existing:
+    if existing and existing.expires_at is not None:
         now = datetime.now(timezone.utc)
         exp = existing.expires_at if existing.expires_at.tzinfo else existing.expires_at.replace(tzinfo=timezone.utc)
         if exp > now:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Active B2B subscription already exists.")
 
-    price = get_decimal_setting(db, "business_subscription_monthly_inr")
+    monthly_price = get_decimal_setting(db, "business_subscription_monthly_inr")
+    price = (monthly_price * Decimal("12")).quantize(Decimal("0.01")) if payload.billing_period == "annual" else monthly_price
+    plan_name = "B2B Pro Annual" if payload.billing_period == "annual" else "B2B Pro Monthly"
     provider = get_payment_provider()
     payment = provider.create_sandbox_charge(
         db,
@@ -239,12 +268,12 @@ def subscribe_business_pro_sandbox(
     now = datetime.now(timezone.utc)
     sub = BusinessSubscription(
         user_id=current_user.id,
-        plan_name="B2B Pro Monthly",
+        plan_name=plan_name,
         monthly_price_inr=price,
         status="active_sandbox",
         auto_renew=payload.auto_renew,
         started_at=now,
-        expires_at=now + timedelta(days=30),
+        expires_at=calculate_subscription_expiry(now, payload.billing_period),
     )
     db.add(sub)
     db.flush()
@@ -262,7 +291,73 @@ def subscribe_business_pro_sandbox(
     )
     db.commit()
     db.refresh(sub)
-    return BusinessSubscriptionOut.model_validate(sub)
+    return _to_business_sub_out(sub)
+
+
+@router.post("/subscription/renew-sandbox", response_model=BusinessSubscriptionOut)
+def renew_business_subscription_sandbox(
+    payload: BusinessSubscribeRequest,
+    current_user: User = Depends(require_roles(UserRole.BUSINESS.value)),
+    db: Session = Depends(get_db),
+) -> BusinessSubscriptionOut:
+    if not payload.approved:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit customer approval is required to renew a subscription.",
+        )
+
+    sub = (
+        db.query(BusinessSubscription)
+        .filter(BusinessSubscription.user_id == current_user.id)
+        .order_by(BusinessSubscription.started_at.desc())
+        .first()
+    )
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No existing B2B subscription to renew.")
+
+    monthly_price = get_decimal_setting(db, "business_subscription_monthly_inr")
+    price = (monthly_price * Decimal("12")).quantize(Decimal("0.01")) if payload.billing_period == "annual" else monthly_price
+    plan_name = "B2B Pro Annual" if payload.billing_period == "annual" else "B2B Pro Monthly"
+    provider = get_payment_provider()
+    payment = provider.create_sandbox_charge(
+        db,
+        user_id=current_user.id,
+        amount=float(price),
+        purpose="business_subscription_renewal",
+    )
+
+    now = datetime.now(timezone.utc)
+    if sub.expires_at is not None and sub.status == "active_sandbox":
+        exp = sub.expires_at if sub.expires_at.tzinfo else sub.expires_at.replace(tzinfo=timezone.utc)
+        anchor = exp if exp > now else now
+    else:
+        anchor = now
+
+    sub.plan_name = plan_name
+    sub.monthly_price_inr = price
+    sub.status = "active_sandbox"
+    sub.auto_renew = payload.auto_renew
+    sub.cancelled_at = None
+    if sub.started_at is None:
+        sub.started_at = now
+    sub.expires_at = calculate_subscription_expiry(anchor, payload.billing_period)
+    db.add(sub)
+    db.flush()
+
+    record_ledger_entry(
+        db,
+        entry_type=LedgerEntryType.SUBSCRIPTION_REVENUE.value,
+        direction="credit",
+        amount_inr=price,
+        reference_type="subscription",
+        reference_id=sub.id,
+        user_id=current_user.id,
+        idempotency_key=f"b2b_sub:{sub.id}:renew:{payment.provider_reference}",
+        notes=f"{plan_name} renewal (sandbox)",
+    )
+    db.commit()
+    db.refresh(sub)
+    return _to_business_sub_out(sub)
 
 
 @router.post("/subscription/cancel", response_model=BusinessSubscriptionOut)
@@ -287,4 +382,4 @@ def cancel_business_subscription(
     db.add(sub)
     db.commit()
     db.refresh(sub)
-    return BusinessSubscriptionOut.model_validate(sub)
+    return _to_business_sub_out(sub)

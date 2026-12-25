@@ -105,6 +105,15 @@ def estimate_road_distance_km(origin: Optional[str], destination: Optional[str])
     return round(max(5.0, straight_km * ROAD_TORTUOSITY_FACTOR), 1)
 
 
+VEHICLE_TYPE_MULTIPLIER = {
+    "two_wheeler": 0.85,
+    "tempo": 1.0,
+    "pickup_van": 1.05,
+    "mini_truck": 1.1,
+    "refrigerated_van": 1.25,
+}
+
+
 def estimate_delivery_cost(
     distance_km: float,
     quantity: float,
@@ -113,12 +122,15 @@ def estimate_delivery_cost(
     base_fee: float = 25.0,
     per_km: float = 1.4,
     weight_surcharge_per_kg: float = 0.4,
+    vehicle_type: Optional[str] = None,
+    handling_fee: float = 0.0,
 ) -> float:
-    """Estimate practical delivery cost in INR using configurable parameters."""
+    """Estimate practical delivery cost in INR using road distance, load, vehicle type, and handling."""
     distance_charge = distance_km * per_km
     weight_surcharge = max(0.0, quantity - 10.0) * weight_surcharge_per_kg
     urgency_multiplier = {"flexible": 0.9, "standard": 1.0, "express": 1.35}.get(urgency, 1.0)
-    total = Decimal(str((base_fee + distance_charge + weight_surcharge) * urgency_multiplier))
+    vehicle_mult = VEHICLE_TYPE_MULTIPLIER.get(vehicle_type or "", 1.0)
+    total = Decimal(str(((base_fee + distance_charge + weight_surcharge) * urgency_multiplier * vehicle_mult) + handling_fee))
     return float(total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 

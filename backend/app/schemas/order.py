@@ -13,6 +13,7 @@ class CheckoutRequest(BaseModel):
     urgency: UrgencyLiteral = "standard"
     delivery_mode: DeliveryModeLiteral = "direct"
     accept_split_delivery: bool = True
+    idempotency_key: Optional[str] = Field(default=None, max_length=120)
 
 
 class OrderItemOut(BaseModel):
@@ -97,4 +98,7 @@ class NotificationOut(BaseModel):
     title: str
     message: str
     is_read: bool
+    delivery_status: str = "sent"
+    retry_count: int = 0
+    last_error: Optional[str] = None
     created_at: datetime

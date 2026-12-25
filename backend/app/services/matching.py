@@ -26,6 +26,77 @@ def _is_grade_compatible(required_grade: str | None, listing_grade: str) -> bool
     return True
 
 
+def _build_match_reason(
+    *,
+    is_preferred: bool,
+    verified: bool,
+    can_full: bool,
+    dist_km: float,
+    unit_delivered_cost: float,
+    unit: str,
+    meets_deadline: bool,
+) -> str:
+    reasons: List[str] = []
+    if is_preferred:
+        reasons.append("Preferred farmer")
+    if can_full:
+        reasons.append("Full quantity available")
+    else:
+        reasons.append("Partial stock contribution")
+    reasons.append(f"Est. ₹{unit_delivered_cost:.2f}/{unit} delivered")
+    reasons.append(f"{dist_km} km road est.")
+    if verified:
+        reasons.append("FarmTrust verified")
+    if not meets_deadline:
+        reasons.append("Available after requested date")
+    return " • ".join(reasons)
+
+
+def _to_option(listing: FarmerListing, farmer: User, demand: DemandRequest) -> FarmerMatchOption:
+    dist_km = estimate_road_distance_km(listing.pickup_location, demand.delivery_location)
+    suggested_qty = min(demand.required_quantity, listing.available_quantity)
+    delivery_fee = estimate_delivery_cost(dist_km, suggested_qty, demand.urgency)
+    items_cost = round(suggested_qty * listing.asking_price, 2)
+    total_cost = round(items_cost + delivery_fee, 2)
+    meets_deadline = True
+    if demand.required_delivery_date and listing.availability_date:
+        meets_deadline = listing.availability_date <= demand.required_delivery_date
+    is_pref = bool(demand.preferred_farmer_id and farmer.id == demand.preferred_farmer_id)
+    verified = listing.verification_status == FarmTrustStatus.VERIFIED.value
+    can_full = listing.available_quantity >= demand.required_quantity
+    unit_deliv = total_cost / max(suggested_qty, 1.0)
+    return FarmerMatchOption(
+        listing_id=listing.id,
+        farmer_id=farmer.id,
+        farmer_name=farmer.full_name,
+        farm_location=listing.farm_location,
+        pickup_location=listing.pickup_location,
+        product_name=listing.product_name,
+        unit=listing.unit,
+        asking_price=listing.asking_price,
+        available_quantity=listing.available_quantity,
+        quality_grade=listing.quality_grade,
+        verification_status=listing.verification_status,
+        estimated_distance_km=dist_km,
+        estimated_delivery_fee=delivery_fee,
+        suggested_quantity=suggested_qty,
+        items_cost=items_cost,
+        total_cost=total_cost,
+        can_fulfill_full_quantity=can_full,
+        is_preferred_farmer=is_pref,
+        meets_deadline=meets_deadline,
+        match_reason=_build_match_reason(
+            is_preferred=is_pref,
+            verified=verified,
+            can_full=can_full,
+            dist_km=dist_km,
+            unit_delivered_cost=unit_deliv,
+            unit=listing.unit,
+            meets_deadline=meets_deadline,
+        ),
+    )
+
+
 def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchResponse:
     """Evaluate eligible farmer listings and produce Smart Match + Choose-Your-Farmer options."""
     term = f"%{demand.product_name.strip()}%"
@@ -46,40 +117,12 @@ def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchRespon
 
     candidates = [c for c in candidates if _is_grade_compatible(demand.quality_grade, c[0].quality_grade)]
 
-    options: List[FarmerMatchOption] = []
-    for listing, farmer in candidates:
-        dist_km = estimate_road_distance_km(listing.pickup_location, demand.delivery_location)
-        suggested_qty = min(demand.required_quantity, listing.available_quantity)
-        delivery_fee = estimate_delivery_cost(dist_km, suggested_qty, demand.urgency)
-        items_cost = round(suggested_qty * listing.asking_price, 2)
-        total_cost = round(items_cost + delivery_fee, 2)
+    options: List[FarmerMatchOption] = [_to_option(listing, farmer, demand) for listing, farmer in candidates]
 
-        options.append(
-            FarmerMatchOption(
-                listing_id=listing.id,
-                farmer_id=farmer.id,
-                farmer_name=farmer.full_name,
-                farm_location=listing.farm_location,
-                pickup_location=listing.pickup_location,
-                product_name=listing.product_name,
-                unit=listing.unit,
-                asking_price=listing.asking_price,
-                available_quantity=listing.available_quantity,
-                quality_grade=listing.quality_grade,
-                verification_status=listing.verification_status,
-                estimated_distance_km=dist_km,
-                estimated_delivery_fee=delivery_fee,
-                suggested_quantity=suggested_qty,
-                items_cost=items_cost,
-                total_cost=total_cost,
-                can_fulfill_full_quantity=listing.available_quantity >= demand.required_quantity,
-                is_preferred_farmer=bool(demand.preferred_farmer_id and farmer.id == demand.preferred_farmer_id),
-            )
-        )
-
-    # Rank options: preferred farmer first, then lowest effective delivered cost per unit, then FarmTrust verified
+    # Rank options: deadline-compatible first, preferred farmer, lowest delivered cost per unit, FarmTrust verified
     options.sort(
         key=lambda o: (
+            not o.meets_deadline,
             not o.is_preferred_farmer,
             o.total_cost / max(o.suggested_quantity, 1.0),
             o.verification_status != FarmTrustStatus.VERIFIED.value,
@@ -89,9 +132,27 @@ def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchRespon
 
     warnings: List[str] = []
     allocations: List[SmartMatchAllocation] = []
+    alternatives: List[FarmerMatchOption] = []
 
     if not options:
         warnings.append("No eligible active farmer listings match your product, unit, and quality criteria.")
+        # Provide alternatives (different grade/unit or same category) when no exact match exists
+        alt_query = (
+            db.query(FarmerListing, User)
+            .join(User, FarmerListing.farmer_id == User.id)
+            .filter(
+                FarmerListing.listing_status == ListingStatus.ACTIVE.value,
+                FarmerListing.available_quantity > 0,
+            )
+        )
+        if demand.category_id:
+            alt_rows = alt_query.filter(FarmerListing.category_id == demand.category_id).limit(5).all()
+        else:
+            alt_rows = alt_query.filter(FarmerListing.product_name.ilike(term)).limit(5).all()
+            if not alt_rows:
+                alt_rows = alt_query.limit(5).all()
+        alternatives = [_to_option(l, f, demand) for l, f in alt_rows]
+
         smart_plan = SmartMatchPlan(
             is_fully_matched=False,
             requires_split_delivery=False,
@@ -125,6 +186,8 @@ def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchRespon
                     items_cost=round(demand.required_quantity * best.asking_price, 2),
                     estimated_distance_km=best.estimated_distance_km,
                     estimated_delivery_fee=best.estimated_delivery_fee,
+                    meets_deadline=best.meets_deadline,
+                    match_reason=best.match_reason,
                 )
             )
         else:
@@ -148,6 +211,8 @@ def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchRespon
                         items_cost=round(take * opt.asking_price, 2),
                         estimated_distance_km=opt.estimated_distance_km,
                         estimated_delivery_fee=d_fee,
+                        meets_deadline=opt.meets_deadline,
+                        match_reason=opt.match_reason,
                     )
                 )
                 remaining = round(remaining - take, 4)
@@ -199,5 +264,6 @@ def run_demand_matching(db: Session, demand: DemandRequest) -> DemandMatchRespon
         max_budget=demand.max_budget,
         smart_match=smart_plan,
         choose_farmer_options=options,
+        alternatives=alternatives,
         warnings=warnings,
     )

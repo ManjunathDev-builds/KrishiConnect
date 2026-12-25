@@ -1,3 +1,4 @@
+import * as ImagePicker from "expo-image-picker";
 import { useMutation } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
@@ -21,7 +22,9 @@ interface CropDoctorResponse {
   disclaimer: string;
   language: LanguageCode;
   provider: string;
+  service_status?: string;
   is_external_ai_configured: boolean;
+  expert_referral_recommended?: boolean;
 }
 
 export default function CropDoctorScreen() {
@@ -31,6 +34,7 @@ export default function CropDoctorScreen() {
 
   const [cropName, setCropName] = useState("Tomato");
   const [question, setQuestion] = useState("");
+  const [attachedImageName, setAttachedImageName] = useState<string | null>(null);
   const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -46,10 +50,18 @@ export default function CropDoctorScreen() {
           question,
           district: user?.district || "Karnataka",
           language: lang,
+          has_image: Boolean(attachedImageName),
         }),
       }),
     onError: (err) => setErrorMsg(err instanceof ApiError ? err.message : "Failed to reach AI Crop Doctor."),
   });
+
+  const handleAttachPhoto = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
+    if (!res.canceled && res.assets[0]) {
+      setAttachedImageName(res.assets[0].fileName || "plant-sample.jpg");
+    }
+  };
 
   const handleVoiceInput = () => {
     setVoiceMessage(null);
@@ -85,6 +97,11 @@ export default function CropDoctorScreen() {
           <View style={styles.actionsRow}>
             <Button title="🎤 Voice Input" variant="secondary" onPress={handleVoiceInput} />
             <Button
+              title={attachedImageName ? `📷 ${attachedImageName}` : "📷 Attach Photo"}
+              variant="outline"
+              onPress={handleAttachPhoto}
+            />
+            <Button
               title="Ask Crop Doctor"
               onPress={() => {
                 setErrorMsg(null);
@@ -103,7 +120,10 @@ export default function CropDoctorScreen() {
               <Button
                 title="🔊 Listen"
                 variant="outline"
-                onPress={() => speakText(askMutation.data.answer, askMutation.data.language)}
+                onPress={() => {
+                  const ok = speakText(askMutation.data.answer, askMutation.data.language);
+                  if (!ok) setVoiceMessage("Spoken playback is available on supported web browsers; full text is shown below.");
+                }}
               />
             </View>
             <Text style={typography.body}>{askMutation.data.answer}</Text>

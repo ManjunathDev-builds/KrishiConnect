@@ -101,6 +101,12 @@ export default function FarmerDashboard() {
             onPress={() => router.push("/(farmer)/crop-doctor")}
           />
           <Button
+            title="Analytics & Reports"
+            icon="bar-chart-outline"
+            variant="outline"
+            onPress={() => router.push("/analytics")}
+          />
+          <Button
             title="Farm Profile"
             icon="person-outline"
             variant="outline"

@@ -31,14 +31,25 @@ export default function OwnerFarmTrustScreen() {
   });
 
   const inspectMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: "verified" | "verification_rejected" }) =>
+    mutationFn: ({
+      id,
+      status,
+    }: {
+      id: string;
+      status: "verified" | "correction_requested" | "verification_rejected";
+    }) =>
       apiRequest(`/farmtrust/${id}/inspect`, {
         method: "PATCH",
         token: accessToken,
         body: JSON.stringify({
           status,
-          quality_score: status === "verified" ? 90 : 45,
-          inspection_notes: status === "verified" ? "Verified by Owner console" : "Did not meet quality standard",
+          quality_score: status === "verified" ? 90 : status === "correction_requested" ? 65 : 45,
+          inspection_notes:
+            status === "verified"
+              ? "Verified by Owner console"
+              : status === "correction_requested"
+              ? "Correction requested by Owner console"
+              : "Did not meet quality standard",
         }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["owner", "farmtrust"] }),
@@ -73,6 +84,12 @@ export default function OwnerFarmTrustScreen() {
                   <Button
                     title="Verify Lot"
                     onPress={() => inspectMutation.mutate({ id: rec.id, status: "verified" })}
+                    loading={inspectMutation.isPending}
+                  />
+                  <Button
+                    title="Request Correction"
+                    variant="outline"
+                    onPress={() => inspectMutation.mutate({ id: rec.id, status: "correction_requested" })}
                     loading={inspectMutation.isPending}
                   />
                   <Button

@@ -1,11 +1,14 @@
 """Accurate Decimal-based Commission & Immutable Financial Ledger Engine."""
+import calendar
+import math
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from app.models.audit import PlatformSetting
-from app.models.finance import FinancialLedgerEntry, LedgerEntryType
+from app.models.finance import BusinessSubscription, FinancialLedgerEntry, LedgerEntryType
 from app.models.order import FarmerSuborder, ParentOrder
 
 
@@ -272,6 +275,84 @@ def record_suborder_refund(
         suborder.farmer_payable_amount = float(
             max(Decimal("0.00"), q2(suborder.farmer_payable_amount) - (prod_ref - comm_reversal))
         )
+
+    suborder.refunded_amount = float(q2(suborder.refunded_amount) + total_ref)
+    parent_order.refunded_amount = float(q2(parent_order.refunded_amount) + total_ref)
+    db.add(suborder)
+    db.add(parent_order)
+    return total_ref, comm_reversal
+
+
+def calculate_subscription_expiry(started_at: datetime, billing_period: str = "monthly") -> datetime:
+    """Compute exact calendar-month or calendar-year expiry from activation timestamp."""
+    if billing_period == "annual":
+        target_year = started_at.year + 1
+        target_month = started_at.month
+    else:
+        total_months = started_at.month  # 1-indexed; +1 month => index = month
+        target_year = started_at.year + (total_months // 12)
+        target_month = (total_months % 12) + 1
+
+    max_day = calendar.monthrange(target_year, target_month)[1]
+    return started_at.replace(year=target_year, month=target_month, day=min(started_at.day, max_day))
+
+
+def evaluate_subscription_status(
+    sub: BusinessSubscription, now: Optional[datetime] = None
+) -> dict:
+    """Evaluate subscription status, days remaining, and missing-date review flag without inventing dates."""
+    ref_now = now or datetime.now(timezone.utc)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+
+    plan_lower = (sub.plan_name or "").lower()
+    billing_period = "annual" if ("annual" in plan_lower or "year" in plan_lower) else "monthly"
+
+    if sub.started_at is None or sub.expires_at is None:
+        return {
+            "effective_status": sub.status,
+            "billing_period": billing_period,
+            "days_remaining": None,
+            "requires_review": True,
+            "review_reason": "Missing start or expiry date; manual review required.",
+        }
+
+    exp = sub.expires_at if sub.expires_at.tzinfo else sub.expires_at.replace(tzinfo=timezone.utc)
+    if sub.status == "cancelled":
+        return {
+            "effective_status": "cancelled",
+            "billing_period": billing_period,
+            "days_remaining": 0,
+            "requires_review": False,
+            "review_reason": None,
+        }
+
+    if sub.status == "pending":
+        return {
+            "effective_status": "pending",
+            "billing_period": billing_period,
+            "days_remaining": None,
+            "requires_review": False,
+            "review_reason": None,
+        }
+
+    if exp <= ref_now:
+        return {
+            "effective_status": "expired",
+            "billing_period": billing_period,
+            "days_remaining": 0,
+            "requires_review": False,
+            "review_reason": None,
+        }
+
+    days_rem = max(0, math.ceil((exp - ref_now).total_seconds() / 86400))
+    return {
+        "effective_status": sub.status,
+        "billing_period": billing_period,
+        "days_remaining": days_rem,
+        "requires_review": False,
+        "review_reason": None,
+    }
 
     suborder.refunded_amount = float(q2(suborder.refunded_amount) + total_ref)
     parent_order.refunded_amount = float(q2(parent_order.refunded_amount) + total_ref)

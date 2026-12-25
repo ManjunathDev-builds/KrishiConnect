@@ -27,7 +27,9 @@ class CropDoctorResponse(BaseModel):
     disclaimer: str
     language: str
     provider: str
+    service_status: str = "local_advisory"
     is_external_ai_configured: bool
+    expert_referral_recommended: bool = True
 
 
 DISCLAIMERS = {
@@ -147,13 +149,40 @@ class LocalAdvisoryAIProvider(BaseAIProvider):
             disclaimer=DISCLAIMERS[query.language],
             language=query.language,
             provider="local_advisory",
+            service_status="local_advisory",
             is_external_ai_configured=False,
+            expert_referral_recommended=True,
+        )
+
+
+class ExternalUnavailableAIProvider(BaseAIProvider):
+    """Honest fallback when an external AI_PROVIDER is selected without AI_API_KEY."""
+
+    def __init__(self, provider_name: str) -> None:
+        self.provider_name = provider_name
+
+    def analyze(self, query: CropDoctorQuery) -> CropDoctorResponse:
+        return CropDoctorResponse(
+            answer=(
+                f"External AI provider '{self.provider_name}' is not configured with an API key on the server. "
+                "Please consult your local Krishi Vigyan Kendra (KVK) or agricultural officer for diagnosis."
+            ),
+            preventive_steps=[
+                "Inspect affected plants closely and isolate severely diseased leaves.",
+                "Contact your nearest Krishi Vigyan Kendra (KVK) or state agriculture helpline.",
+            ],
+            confidence_note="External AI service unavailable (missing backend API key); no automated diagnosis generated.",
+            disclaimer=DISCLAIMERS[query.language],
+            language=query.language,
+            provider=self.provider_name,
+            service_status="external_unavailable",
+            is_external_ai_configured=False,
+            expert_referral_recommended=True,
         )
 
 
 def get_ai_provider() -> BaseAIProvider:
     settings = get_settings()
-    # Future external providers (e.g., Gemini, OpenAI) plug in here when AI_API_KEY is set.
-    if settings.AI_PROVIDER != "local" and settings.AI_API_KEY:
-        return LocalAdvisoryAIProvider()
+    if settings.AI_PROVIDER != "local" and not settings.AI_API_KEY:
+        return ExternalUnavailableAIProvider(settings.AI_PROVIDER)
     return LocalAdvisoryAIProvider()

@@ -22,6 +22,8 @@ class FarmerMatchOption(BaseModel):
     total_cost: float
     can_fulfill_full_quantity: bool
     is_preferred_farmer: bool
+    meets_deadline: bool = True
+    match_reason: str = ""
 
 
 class SmartMatchAllocation(BaseModel):
@@ -37,6 +39,8 @@ class SmartMatchAllocation(BaseModel):
     items_cost: float
     estimated_distance_km: float
     estimated_delivery_fee: float
+    meets_deadline: bool = True
+    match_reason: str = ""
 
 
 class SmartMatchPlan(BaseModel):
@@ -59,6 +63,7 @@ class DemandMatchResponse(BaseModel):
     max_budget: Optional[float] = None
     smart_match: SmartMatchPlan
     choose_farmer_options: List[FarmerMatchOption]
+    alternatives: List[FarmerMatchOption] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
 
 

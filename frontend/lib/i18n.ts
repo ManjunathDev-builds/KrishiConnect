@@ -37,6 +37,25 @@ const resources = {
         phase1Note: "Phase 1 foundation active. Role-based modules unlock in upcoming phases.",
       },
       offlineBanner: "You appear to be offline. Drafts are saved locally.",
+      nav: {
+        alerts: "Alerts",
+        support: "Support",
+        analytics: "Analytics",
+        back: "Back",
+      },
+      actions: {
+        voiceInput: "Voice Input",
+        listenGuide: "Listen",
+        retry: "Retry",
+        submit: "Submit",
+      },
+      onboarding: {
+        farmer: "Tip: Add your harvest with a clear photo, set stock & price, and request FarmTrust lot verification.",
+        consumer: "Tip: Post what you need to compare farmers with Smart Match, or add multiple farmers to your cart.",
+        business: "Tip: Submit bulk procurement requests and manage your B2B Pro subscription for priority sourcing.",
+        logistics: "Tip: Keep your vehicle capacity updated, claim nearby jobs, and update transit stages honestly.",
+        owner: "Tip: Review FarmTrust lots, monitor the financial ledger, and inspect Trust & Safety flags.",
+      },
     },
   },
   kn: {
@@ -74,6 +93,25 @@ const resources = {
         phase1Note: "ಹಂತ 1 ಸಕ್ರಿಯವಾಗಿದೆ. ಮುಂದಿನ ಹಂತಗಳಲ್ಲಿ ಹೆಚ್ಚಿನ ಸೌಲಭ್ಯಗಳು ಲಭ್ಯವಾಗುತ್ತವೆ.",
       },
       offlineBanner: "ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕವಿಲ್ಲ. ನಿಮ್ಮ ಮಾಹಿತಿಯನ್ನು ಸ್ಥಳೀಯವಾಗಿ ಉಳಿಸಲಾಗಿದೆ.",
+      nav: {
+        alerts: "ಸೂಚನೆಗಳು",
+        support: "ಸಹಾಯ",
+        analytics: "ವಿಶ್ಲೇಷಣೆ",
+        back: "ಹಿಂದೆ",
+      },
+      actions: {
+        voiceInput: "ಧ್ವನಿ ಇನ್‌ಪುಟ್",
+        listenGuide: "ಕೇಳಿ",
+        retry: "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
+        submit: "ಸಲ್ಲಿಸಿ",
+      },
+      onboarding: {
+        farmer: "ಸಲಹೆ: ನಿಮ್ಮ ಬೆಳೆಯ ಫೋಟೋ, ಪ್ರಮಾಣ ಮತ್ತು ಬೆಲೆಯನ್ನು ಸೇರಿಸಿ ಹಾಗೂ FarmTrust ಪರಿಶೀಲನೆಗೆ ವಿನಂತಿಸಿ.",
+        consumer: "ಸಲಹೆ: Smart Match ಮೂಲಕ ಉತ್ತಮ ರೈತರನ್ನು ಹೋಲಿಕೆ ಮಾಡಿ ಅಥವಾ ಅನೇಕ ರೈತರಿಂದ ಖರೀದಿಸಿ.",
+        business: "ಸಲಹೆ: ಬೃಹತ್ ಬೇಡಿಕೆಗಳನ್ನು ಸಲ್ಲಿಸಿ ಮತ್ತು B2B Pro ಚಂದಾದಾರಿಕೆಯನ್ನು ನಿರ್ವಹಿಸಿ.",
+        logistics: "ಸಲಹೆ: ನಿಮ್ಮ ವಾಹನದ ಸಾಮರ್ಥ್ಯವನ್ನು ನವೀಕರಿಸಿ ಮತ್ತು ಹತ್ತಿರದ ವಿತರಣೆಗಳನ್ನು ಸ್ವೀಕರಿಸಿ.",
+        owner: "ಸಲಹೆ: FarmTrust ದಾಖಲೆಗಳು, ಹಣಕಾಸು ಲೆಡ್ಜರ್ ಮತ್ತು ಸುರಕ್ಷತಾ ಎಚ್ಚರಿಕೆಗಳನ್ನು ಪರಿಶೀಲಿಸಿ.",
+      },
     },
   },
   hi: {
@@ -111,9 +149,34 @@ const resources = {
         phase1Note: "चरण 1 सक्रिय है। आगामी चरणों में अन्य मॉड्यूल जुड़ेंगे।",
       },
       offlineBanner: "आप ऑफ़लाइन हैं। ड्राफ़्ट स्थानीय रूप से सहेजे गए हैं।",
+      nav: {
+        alerts: "सूचनाएं",
+        support: "सहायता",
+        analytics: "विश्लेषण",
+        back: "पीछे",
+      },
+      actions: {
+        voiceInput: "वॉइस इनपुट",
+        listenGuide: "सुनें",
+        retry: "पुनः प्रयास करें",
+        submit: "जमा करें",
+      },
+      onboarding: {
+        farmer: "सुझाव: अपनी फसल की फ़ोटो, मात्रा और कीमत जोड़ें और FarmTrust सत्यापन का अनुरोध करें।",
+        consumer: "सुझाव: Smart Match से किसानों की तुलना करें या कई किसानों से एक साथ ऑर्डर करें।",
+        business: "सुझाव: थोक खरीद अनुरोध सबमिट करें और अपना B2B Pro सब्सक्रिप्शन प्रबंधित करें।",
+        logistics: "सुझाव: अपने वाहन की क्षमता अपडेट रखें और नजदीकी डिलीवरी स्वीकार करें।",
+        owner: "सुझाव: FarmTrust लॉट, वित्तीय खाता-बही और सुरक्षा संकेतों की समीक्षा करें।",
+      },
     },
   },
 };
+
+export const SUPPORTED_LANGUAGES = [
+  { code: "en", label: "English" },
+  { code: "kn", label: "ಕನ್ನಡ" },
+  { code: "hi", label: "हिन्दी" },
+] as const;
 
 i18n.use(initReactI18next).init({
   resources,

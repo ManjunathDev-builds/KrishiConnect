@@ -12,8 +12,9 @@ import { RoleGuard } from "@/components/auth/RoleGuard";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
-import { apiRequest, ApiError, resolveMediaUrl, uploadProductImage } from "@/lib/api";
+import { apiRequest, ApiError, LanguageCode, resolveMediaUrl, uploadProductImage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { speakText, startVoiceRecognition } from "@/lib/voice";
 import { colors, radius, spacing, typography } from "@/theme/tokens";
 
 const LISTING_DRAFT_KEY = "kc_farmer_listing_draft_v1";
@@ -159,6 +160,16 @@ export default function NewFarmerListingScreen() {
         <View style={styles.topBar}>
           <Button title="← Back" variant="outline" onPress={() => router.back()} />
           <Text style={typography.title}>Add Product Listing</Text>
+          <Button
+            title="🔊 Guide"
+            variant="secondary"
+            onPress={() =>
+              speakText(
+                "Select a category, enter your crop name, available quantity, price, and farm location. Drafts are saved automatically.",
+                (user?.preferred_language as LanguageCode) || "en"
+              )
+            }
+          />
         </View>
 
         <Card>
@@ -191,13 +202,28 @@ export default function NewFarmerListingScreen() {
             control={control}
             name="product_name"
             render={({ field: { onChange, value } }) => (
-              <Input
-                label="Product Name"
-                value={value}
-                onChangeText={onChange}
-                placeholder="Nati Tomatoes, Ragi, Alphonso Mango..."
-                error={errors.product_name?.message}
-              />
+              <View>
+                <Input
+                  label="Product Name"
+                  value={value}
+                  onChangeText={onChange}
+                  placeholder="Nati Tomatoes, Ragi, Alphonso Mango..."
+                  error={errors.product_name?.message}
+                />
+                <View style={{ marginBottom: spacing.sm }}>
+                  <Button
+                    title="🎤 Voice Crop Name"
+                    variant="outline"
+                    onPress={() =>
+                      startVoiceRecognition(
+                        (user?.preferred_language as LanguageCode) || "en",
+                        (text) => onChange(text),
+                        (msg) => setServerError(msg)
+                      )
+                    }
+                  />
+                </View>
+              </View>
             )}
           />
 

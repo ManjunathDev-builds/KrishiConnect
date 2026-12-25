@@ -4,10 +4,10 @@ import json
 from collections import defaultdict
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -15,13 +15,21 @@ from app.api.deps import require_roles
 from app.db.session import get_db
 from app.models.audit import AuditLog, PlatformSetting
 from app.models.farmtrust import FarmTrustVerification
-from app.models.finance import FinancialLedgerEntry, FinancialSettingHistory, LedgerEntryType
+from app.models.finance import (
+    BusinessSubscription,
+    FinancialLedgerEntry,
+    FinancialSettingHistory,
+    LedgerEntryType,
+)
 from app.models.logistics import Delivery
 from app.models.order import ParentOrder, ParentOrderStatus
 from app.models.product import FarmerListing, FarmTrustStatus, ListingStatus, ProductCategory
+from app.models.privacy import AccountDeletionRequest
+from app.models.revenue import Review
 from app.models.support import SupportTicket
-from app.models.user import User, UserRole
-from app.services.finance import DEFAULT_FINANCIAL_SETTINGS, q2
+from app.models.user import BusinessProfile, User, UserRole
+from app.services.finance import DEFAULT_FINANCIAL_SETTINGS, evaluate_subscription_status, q2
+from app.services.notifications import dispatch_notification
 from app.schemas.auth import UserPublic
 from app.schemas.farmer import ProductCategoryOut
 from app.schemas.owner import (
@@ -233,16 +241,25 @@ def update_support_ticket(
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Support ticket not found.")
     ticket.status = payload.status
+    if payload.assigned_to is not None:
+        ticket.assigned_to = payload.assigned_to
     if payload.resolution_notes is not None:
         ticket.resolution_notes = payload.resolution_notes
     db.add(ticket)
+    dispatch_notification(
+        db,
+        user_id=ticket.user_id,
+        title=f"Support Ticket {payload.status.replace('_', ' ').title()}",
+        message=f"Ticket '{ticket.subject}': {payload.resolution_notes or 'Status updated.'}",
+        category="support",
+    )
     db.add(
         AuditLog(
             actor_id=owner.id,
             action="owner.support_ticket_updated",
             target_type="support_ticket",
             target_id=ticket.id,
-            details=json.dumps({"status": payload.status}),
+            details=json.dumps({"status": payload.status, "assigned_to": ticket.assigned_to}),
         )
     )
     db.commit()
@@ -490,3 +507,290 @@ def list_financial_settings_history(
         .all()
     )
     return [SettingHistoryOut.model_validate(r) for r in rows]
+
+
+class OwnerBusinessSubscriptionOut(BaseModel):
+    id: str
+    user_id: str
+    business_name: str
+    business_email: Optional[str] = None
+    plan_name: str
+    billing_period: str
+    price_inr: float
+    status: str
+    auto_renew: bool
+    started_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    cancelled_at: Optional[datetime] = None
+    days_remaining: Optional[int] = None
+    requires_review: bool
+    review_reason: Optional[str] = None
+
+
+@router.get("/business-subscriptions", response_model=List[OwnerBusinessSubscriptionOut])
+def list_owner_business_subscriptions(
+    status_filter: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+) -> List[OwnerBusinessSubscriptionOut]:
+    rows = (
+        db.query(BusinessSubscription, User, BusinessProfile)
+        .join(User, User.id == BusinessSubscription.user_id)
+        .outerjoin(BusinessProfile, BusinessProfile.user_id == User.id)
+        .order_by(BusinessSubscription.started_at.desc())
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    result: List[OwnerBusinessSubscriptionOut] = []
+    for sub, user, profile in rows:
+        meta = evaluate_subscription_status(sub, now=now)
+        eff_status = meta["effective_status"]
+        if status_filter and status_filter != "all":
+            if status_filter == "requires_review" and not meta["requires_review"]:
+                continue
+            elif status_filter != "requires_review" and eff_status != status_filter:
+                continue
+
+        b_name = (profile.business_name if profile and profile.business_name else None) or user.full_name
+        result.append(
+            OwnerBusinessSubscriptionOut(
+                id=sub.id,
+                user_id=sub.user_id,
+                business_name=b_name,
+                business_email=user.email,
+                plan_name=sub.plan_name,
+                billing_period=meta["billing_period"],
+                price_inr=float(sub.monthly_price_inr),
+                status=eff_status,
+                auto_renew=sub.auto_renew,
+                started_at=sub.started_at,
+                expires_at=sub.expires_at,
+                cancelled_at=sub.cancelled_at,
+                days_remaining=meta["days_remaining"],
+                requires_review=meta["requires_review"],
+                review_reason=meta["review_reason"],
+            )
+        )
+    return result
+
+
+class TrustSafetyFlagOut(BaseModel):
+    flag_type: str
+    severity: str
+    target_type: str
+    target_id: str
+    summary: str
+    requires_human_review: bool = True
+
+
+@router.get("/trust-safety/flags", response_model=List[TrustSafetyFlagOut])
+def list_trust_safety_flags(
+    db: Session = Depends(get_db),
+) -> List[TrustSafetyFlagOut]:
+    """Detect suspicious listings, duplicate listing signals, high cancellations, and flagged reviews for human review."""
+    flags: List[TrustSafetyFlagOut] = []
+
+    # 1. Outlier pricing on active listings
+    active_listings = db.query(FarmerListing).filter(FarmerListing.listing_status == ListingStatus.ACTIVE.value).all()
+    seen_farmer_products: dict[tuple[str, str], int] = {}
+    for l in active_listings:
+        if l.asking_price < 2.0 or l.asking_price > 50000.0:
+            flags.append(
+                TrustSafetyFlagOut(
+                    flag_type="suspicious_price",
+                    severity="medium",
+                    target_type="listing",
+                    target_id=l.id,
+                    summary=f"Listing '{l.product_name}' has unusual asking price ₹{l.asking_price}/{l.unit}.",
+                )
+            )
+        key = (l.farmer_id, l.product_name.strip().lower())
+        seen_farmer_products[key] = seen_farmer_products.get(key, 0) + 1
+        if seen_farmer_products[key] == 2:
+            flags.append(
+                TrustSafetyFlagOut(
+                    flag_type="duplicate_listing_signal",
+                    severity="low",
+                    target_type="listing",
+                    target_id=l.id,
+                    summary=f"Farmer {l.farmer_id} has multiple active listings for '{l.product_name}'.",
+                )
+            )
+
+    # 2. High cancellation pattern per buyer (3+ cancelled orders)
+    cancel_counts = (
+        db.query(ParentOrder.buyer_id, func.count(ParentOrder.id))
+        .filter(ParentOrder.status == ParentOrderStatus.CANCELLED.value)
+        .group_by(ParentOrder.buyer_id)
+        .all()
+    )
+    for buyer_id, cnt in cancel_counts:
+        if cnt >= 3:
+            flags.append(
+                TrustSafetyFlagOut(
+                    flag_type="high_cancellation_rate",
+                    severity="medium",
+                    target_type="user",
+                    target_id=buyer_id,
+                    summary=f"Buyer {buyer_id} has {cnt} cancelled orders; review before taking action.",
+                )
+            )
+
+    # 3. Flagged reviews awaiting moderation
+    flagged_reviews = db.query(Review).filter(Review.is_flagged.is_(True)).all()
+    for rev in flagged_reviews:
+        flags.append(
+            TrustSafetyFlagOut(
+                flag_type="flagged_review",
+                severity="medium",
+                target_type="review",
+                target_id=rev.id,
+                summary=f"Review {rev.id} (rating {rev.rating}/5) was reported and awaits Owner moderation.",
+            )
+        )
+
+    return flags
+
+
+class OwnerDeletionReviewRequest(BaseModel):
+    decision: Literal["approved_anonymized", "retained_for_legal_hold", "rejected"]
+    review_notes: Optional[str] = None
+
+
+@router.get("/privacy/deletion-requests")
+def list_deletion_requests_for_owner(db: Session = Depends(get_db)):
+    rows = db.query(AccountDeletionRequest).order_by(AccountDeletionRequest.created_at.desc()).limit(100).all()
+    return [
+        {
+            "id": r.id,
+            "user_id": r.user_id,
+            "request_type": r.request_type,
+            "reason": r.reason,
+            "status": r.status,
+            "retained_financial_records_count": r.retained_financial_records_count,
+            "review_notes": r.review_notes,
+            "created_at": r.created_at,
+            "reviewed_at": r.reviewed_at,
+        }
+        for r in rows
+    ]
+
+
+@router.patch("/privacy/deletion-requests/{request_id}")
+def review_deletion_request(
+    request_id: str,
+    payload: OwnerDeletionReviewRequest,
+    owner: User = Depends(require_roles(UserRole.OWNER.value)),
+    db: Session = Depends(get_db),
+):
+    req = db.get(AccountDeletionRequest, request_id)
+    if not req:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deletion request not found.")
+    target_user = db.get(User, req.user_id)
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if target_user.role == UserRole.OWNER.value:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot anonymize an Owner account.")
+
+    now = datetime.now(timezone.utc)
+    req.status = payload.decision
+    req.reviewed_by = owner.id
+    req.review_notes = payload.review_notes
+    req.reviewed_at = now
+
+    # Anonymize non-financial personal contact fields while preserving orders & financial ledger records
+    if payload.decision == "approved_anonymized":
+        target_user.full_name = f"Deactivated User {target_user.id[:6]}"
+        target_user.email = None
+        target_user.phone = None
+        target_user.district = None
+        target_user.status = "suspended"
+        db.add(target_user)
+
+    db.add(req)
+    db.add(
+        AuditLog(
+            actor_id=owner.id,
+            action="owner.privacy_deletion_reviewed",
+            target_type="account_deletion_request",
+            target_id=req.id,
+            details=json.dumps({"decision": payload.decision, "retained_records": req.retained_financial_records_count}),
+        )
+    )
+    db.commit()
+    db.refresh(req)
+    return {
+        "id": req.id,
+        "status": req.status,
+        "retained_financial_records_count": req.retained_financial_records_count,
+        "reviewed_at": req.reviewed_at,
+    }
+
+
+class OwnerTestAlertRequest(BaseModel):
+    severity: Literal["info", "warning", "critical"] = "warning"
+    title: str = Field(..., min_length=3, max_length=120)
+    message: str = Field(..., min_length=3, max_length=400)
+
+
+@router.get("/operations/overview")
+def get_owner_operations_overview(db: Session = Depends(get_db)):
+    """Return service health, latency/error metrics, business anomalies, and integration status."""
+    from sqlalchemy import text
+    from app import main as app_main
+    from app.services.monitoring import (
+        collect_business_health_signals,
+        get_integration_status,
+        list_recent_alerts,
+        list_recent_frontend_errors,
+    )
+
+    db_connected = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_connected = False
+
+    metrics = getattr(app_main, "_metrics", {"total_requests": 0, "server_errors": 0, "total_duration_ms": 0.0})
+    total_reqs = int(metrics.get("total_requests", 0))
+    server_errors = int(metrics.get("server_errors", 0))
+    avg_latency = round(float(metrics.get("total_duration_ms", 0.0)) / total_reqs, 2) if total_reqs > 0 else 0.0
+    error_rate_pct = round((server_errors / total_reqs) * 100, 2) if total_reqs > 0 else 0.0
+
+    return {
+        "service_health": {
+            "api_status": "healthy" if db_connected else "degraded",
+            "database_status": "connected" if db_connected else "disconnected",
+            "total_requests": total_reqs,
+            "server_errors": server_errors,
+            "error_rate_pct": error_rate_pct,
+            "avg_latency_ms": avg_latency,
+        },
+        "business_signals": collect_business_health_signals(db),
+        "integrations": get_integration_status(),
+        "recent_client_errors": list_recent_frontend_errors(limit=15),
+        "recent_alerts": list_recent_alerts(limit=15),
+    }
+
+
+@router.post("/operations/test-alert")
+def trigger_owner_test_alert(
+    payload: OwnerTestAlertRequest,
+    owner: User = Depends(require_roles(UserRole.OWNER.value)),
+    db: Session = Depends(get_db),
+):
+    """Dispatch a sanitized test alert through the configured alert provider."""
+    from app.services.monitoring import get_alert_provider
+
+    provider = get_alert_provider()
+    result = provider.send_alert(payload.severity, payload.title, payload.message)
+    db.add(
+        AuditLog(
+            actor_id=owner.id,
+            action="owner.operations_test_alert",
+            target_type="alert",
+            target_id=result.id,
+            details=json.dumps({"provider": result.provider, "severity": result.severity, "delivered": result.delivered}),
+        )
+    )
+    db.commit()
+    return result.__dict__

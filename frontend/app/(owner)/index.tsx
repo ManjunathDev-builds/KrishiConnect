@@ -73,6 +73,12 @@ export default function OwnerDashboard() {
             onPress={() => router.push("/(owner)/financials")}
           />
           <Button
+            title="Business Subscriptions"
+            icon="card-outline"
+            variant="secondary"
+            onPress={() => router.push("/(owner)/subscriptions")}
+          />
+          <Button
             title="FarmTrust Inspections"
             icon="shield-checkmark-outline"
             variant="secondary"
@@ -89,6 +95,24 @@ export default function OwnerDashboard() {
             icon="chatbox-ellipses-outline"
             variant="outline"
             onPress={() => router.push("/(owner)/support")}
+          />
+          <Button
+            title="Operations & Health"
+            icon="pulse-outline"
+            variant="outline"
+            onPress={() => router.push("/(owner)/operations")}
+          />
+          <Button
+            title="Centres & Categories"
+            icon="business-outline"
+            variant="outline"
+            onPress={() => router.push("/(owner)/centres")}
+          />
+          <Button
+            title="Trust & Privacy"
+            icon="shield-outline"
+            variant="outline"
+            onPress={() => router.push("/(owner)/trust")}
           />
         </View>
 

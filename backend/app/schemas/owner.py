@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 AccountStatusLiteral = Literal["active", "pending_verification", "suspended"]
-TicketStatusLiteral = Literal["open", "in_review", "resolved", "closed"]
+TicketStatusLiteral = Literal["open", "in_progress", "in_review", "waiting_for_user", "resolved", "closed"]
 
 
 class OwnerUserStatusUpdate(BaseModel):
@@ -67,13 +67,18 @@ class SupportTicketOut(BaseModel):
     id: str
     user_id: str
     order_id: Optional[str] = None
+    category: str = "general"
+    priority: str = "medium"
     subject: str
     description: str
+    attachment_url: Optional[str] = None
     status: str
+    assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = None
     created_at: datetime
 
 
 class SupportTicketUpdate(BaseModel):
     status: TicketStatusLiteral
+    assigned_to: Optional[str] = None
     resolution_notes: Optional[str] = Field(default=None, max_length=1000)

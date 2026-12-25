@@ -22,10 +22,17 @@ from app.models.product import (
     FarmTrustStatus,
     ListingStatus,
     ProductCategory,
+    ProductImage,
     QualityGrade,
 )
+from app.models.privacy import AccountDeletionRequest, UserConsent
 from app.models.revenue import PaymentRecord, PremiumMembership, Review
-from app.models.support import SupportTicket
+from app.models.support import (
+    DevicePushToken,
+    NotificationPreference,
+    OrderMessage,
+    SupportTicket,
+)
 from app.models.user import (
     AccountStatus,
     BusinessProfile,

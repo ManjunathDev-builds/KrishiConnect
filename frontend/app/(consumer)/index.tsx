@@ -12,8 +12,10 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { RoleDashboardShell } from "@/components/ui/RoleDashboardShell";
-import { apiRequest, ApiError, resolveMediaUrl } from "@/lib/api";
+import { apiRequest, ApiError, LanguageCode, resolveMediaUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { cacheMarketplaceListings, loadCachedMarketplaceListings } from "@/lib/offline";
+import { startVoiceRecognition } from "@/lib/voice";
 import { colors, radius, spacing, typography } from "@/theme/tokens";
 
 interface Category {
@@ -44,7 +46,7 @@ interface CartSummary {
 }
 
 export default function ConsumerDashboard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { accessToken } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -61,13 +63,26 @@ export default function ConsumerDashboard() {
 
   const listingsQuery = useQuery({
     queryKey: ["marketplace", search, locationFilter, selectedCategory],
-    queryFn: () => {
+    queryFn: async () => {
       const params = new URLSearchParams();
       if (search.trim()) params.set("q", search.trim());
       if (locationFilter.trim()) params.set("location", locationFilter.trim());
       if (selectedCategory) params.set("category_id", selectedCategory);
       const qs = params.toString();
-      return apiRequest<MarketplaceListing[]>(`/marketplace/listings${qs ? `?${qs}` : ""}`);
+      try {
+        const res = await apiRequest<MarketplaceListing[]>(`/marketplace/listings${qs ? `?${qs}` : ""}`);
+        if (!qs) {
+          await cacheMarketplaceListings(res);
+        }
+        return res;
+      } catch (err) {
+        const cached = await loadCachedMarketplaceListings<MarketplaceListing>();
+        if (cached.listings.length > 0) {
+          setFeedback("Showing cached marketplace listings (offline / slow network).");
+          return cached.listings;
+        }
+        throw err;
+      }
     },
   });
 
@@ -127,6 +142,12 @@ export default function ConsumerDashboard() {
             onPress={() => router.push("/(consumer)/premium")}
           />
           <Button
+            title="Analytics"
+            icon="bar-chart-outline"
+            variant="outline"
+            onPress={() => router.push("/analytics")}
+          />
+          <Button
             title="Profile"
             icon="person-outline"
             variant="outline"
@@ -148,6 +169,17 @@ export default function ConsumerDashboard() {
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Tomatoes, Ragi, Mangoes..."
+              />
+              <Button
+                title="🎤 Voice Search"
+                variant="outline"
+                onPress={() =>
+                  startVoiceRecognition(
+                    ((i18n.language as LanguageCode) || "en"),
+                    (text) => setSearch(text),
+                    (msg) => setFeedback(msg)
+                  )
+                }
               />
             </View>
             <View style={{ flex: 1, minWidth: 160 }}>

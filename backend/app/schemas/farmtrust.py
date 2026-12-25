@@ -4,7 +4,13 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
-InspectionStatusLiteral = Literal["under_inspection", "verified", "verification_rejected", "expired"]
+InspectionStatusLiteral = Literal[
+    "under_inspection",
+    "correction_requested",
+    "verified",
+    "verification_rejected",
+    "expired",
+]
 VerificationTypeLiteral = Literal["standard_lot_check", "lab_residue_test"]
 
 
