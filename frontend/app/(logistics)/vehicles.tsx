@@ -40,7 +40,7 @@ export default function LogisticsVehiclesScreen() {
     enabled: Boolean(accessToken),
   });
 
-  const { control, handleSubmit, reset, formState: { errors } } = useForm<VehicleForm>({
+  const { control, handleSubmit, reset, formState: { errors } } = useForm({
     resolver: zodResolver(vehicleSchema),
     defaultValues: { vehicle_type: "pickup_van", registration_number: "", capacity_kg: 1000 },
   });

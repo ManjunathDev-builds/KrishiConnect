@@ -4,8 +4,12 @@ import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import React from "react";
 import { Text, View } from "react-native";
 
+import BusinessDashboard from "@/app/(business)/index";
+import ConsumerDemandScreen from "@/app/(consumer)/demand";
+import NewListingScreen from "@/app/(farmer)/listings/new";
 import FarmerOrdersScreen from "@/app/(farmer)/orders";
 import FarmerProfileScreen from "@/app/(farmer)/profile";
+import LogisticsVehiclesScreen from "@/app/(logistics)/vehicles";
 import OwnerCentresScreen from "@/app/(owner)/centres";
 import OwnerFinancialsScreen from "@/app/(owner)/financials";
 import OwnerOperationsScreen from "@/app/(owner)/operations";
@@ -35,6 +39,10 @@ jest.mock("expo-router", () => ({
 const mockUseAuth = jest.fn();
 jest.mock("@/lib/auth", () => ({
   useAuth: () => mockUseAuth(),
+}));
+jest.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: jest.fn(),
+  requestMediaLibraryPermissionsAsync: jest.fn(),
 }));
 
 describe("KrishiConnect Frontend Tests", () => {
@@ -678,4 +686,236 @@ describe("KrishiConnect Frontend Tests", () => {
       resolveApiBaseUrl({ appEnv: "staging", apiUrl: "http://127.0.0.1:8000" })
     ).toBe("http://127.0.0.1:8000/api/v1");
   });
+
+  test("LogisticsVehiclesScreen validates and coerces numeric capacity with Zod v4 + zodResolver", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "log-1", role: "logistics", full_name: "Partner One" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/logistics/vehicles") && (!init?.method || init.method === "GET")) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (url.includes("/logistics/vehicles") && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: "v-1",
+            vehicle_type: "pickup_van",
+            registration_number: "KA01AB1234",
+            capacity_kg: 1500,
+            is_active: true,
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByLabelText, getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <LogisticsVehiclesScreen />
+      </QueryClientProvider>
+    );
+
+    await fireEvent.changeText(getByLabelText("Registration Number"), "KA1");
+    await fireEvent.changeText(getByLabelText("Capacity (kg)"), "0");
+    await fireEvent.press(getByText("Register Vehicle"));
+
+    await waitFor(() => {
+      expect(getByText("Enter valid registration number")).toBeTruthy();
+      expect(getByText("Capacity must be positive")).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByLabelText("Registration Number"), "KA01AB1234");
+    await fireEvent.changeText(getByLabelText("Capacity (kg)"), "1500");
+    await fireEvent.press(getByText("Register Vehicle"));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find((c) => c[1]?.method === "POST");
+      expect(postCall).toBeTruthy();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        vehicle_type: "pickup_van",
+        registration_number: "KA01AB1234",
+        capacity_kg: 1500,
+      });
+    });
+    qc.clear();
+  }, 15000);
+
+  test("BusinessDashboard validates bulk form and coerces required_quantity", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "biz-1", role: "business", full_name: "Biz Buyer" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/business/demands") && (!init?.method || init.method === "GET")) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (url.includes("/business/subscription/plan")) {
+        return { ok: true, status: 200, json: async () => ({ plan_name: "B2B Pro Monthly", monthly_price_inr: 499, features: [] }) };
+      }
+      if (url.includes("/business/subscription/me")) {
+        return { ok: true, status: 200, json: async () => null };
+      }
+      if (url.includes("/business/demands") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => ({ id: "d-1" }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByLabelText, getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <BusinessDashboard />
+      </QueryClientProvider>
+    );
+
+    await fireEvent.changeText(getByLabelText("Bulk Quantity (kg)"), "0");
+    await fireEvent.press(getByText("Submit Bulk Requirement"));
+
+    await waitFor(() => {
+      expect(getByText("Enter crop name")).toBeTruthy();
+      expect(getByText("Quantity must be positive")).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByLabelText("Product (kg)"), "Ragi");
+    await fireEvent.changeText(getByLabelText("Bulk Quantity (kg)"), "250");
+    await fireEvent.press(getByText("Submit Bulk Requirement"));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(
+        (c) => String(c[0]).includes("/business/demands") && c[1]?.method === "POST"
+      );
+      expect(postCall).toBeTruthy();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        product_name: "Ragi",
+        required_quantity: 250,
+        delivery_location: "Bengaluru",
+        unit: "kg",
+        urgency: "standard",
+      });
+    });
+    qc.clear();
+  }, 15000);
+
+  test("ConsumerDemandScreen validates demand form and coerces quantity and max_budget", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "cons-1", role: "consumer", full_name: "Consumer One", district: "Bengaluru" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/consumer/demands") && (!init?.method || init.method === "GET")) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (url.includes("/consumer/demands") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => ({ id: "cd-1" }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByLabelText, getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <ConsumerDemandScreen />
+      </QueryClientProvider>
+    );
+
+    await fireEvent.changeText(getByLabelText("Quantity"), "-5");
+    await fireEvent.press(getByText("Submit Demand"));
+
+    await waitFor(() => {
+      expect(getByText("Enter product name")).toBeTruthy();
+      expect(getByText("Quantity must be positive")).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByLabelText("What do you need?"), "Organic Tomatoes");
+    await fireEvent.changeText(getByLabelText("Quantity"), "15");
+    await fireEvent.changeText(getByLabelText("Max Budget (₹, optional)"), "900");
+    await fireEvent.press(getByText("Submit Demand"));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(
+        (c) => String(c[0]).includes("/consumer/demands") && c[1]?.method === "POST"
+      );
+      expect(postCall).toBeTruthy();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        product_name: "Organic Tomatoes",
+        required_quantity: 15,
+        unit: "kg",
+        max_budget: 900,
+        delivery_location: "Bengaluru",
+        urgency: "standard",
+      });
+    });
+    qc.clear();
+  }, 15000);
+
+  test("NewListingScreen validates listing form and coerces available_quantity and asking_price", async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: "farm-1", role: "farmer", full_name: "Farmer One", district: "Mandya", preferred_language: "en" },
+      accessToken: "valid-token",
+      isLoading: false,
+    });
+
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/categories")) {
+        return { ok: true, status: 200, json: async () => [{ id: "cat-1", slug: "vegetables", name_en: "Vegetables" }] };
+      }
+      if (url.includes("/farmer/listings") && init?.method === "POST") {
+        return { ok: true, status: 201, json: async () => ({ id: "l-new" }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "Not found" }) };
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { getByLabelText, getByText } = await render(
+      <QueryClientProvider client={qc}>
+        <NewListingScreen />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByText("Vegetables")).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByLabelText("Available Quantity"), "-2");
+    await fireEvent.changeText(getByLabelText("Asking Price (₹ per unit)"), "0");
+    await fireEvent.press(getByText("Publish Product Listing"));
+
+    await waitFor(() => {
+      expect(getByText("Product name is required")).toBeTruthy();
+      expect(getByText("Quantity cannot be negative")).toBeTruthy();
+      expect(getByText("Price must be greater than 0")).toBeTruthy();
+    });
+
+    await fireEvent.changeText(getByLabelText("Product Name"), "Nati Tomatoes");
+    await fireEvent.changeText(getByLabelText("Available Quantity"), "80");
+    await fireEvent.changeText(getByLabelText("Asking Price (₹ per unit)"), "45");
+    await fireEvent.press(getByText("Publish Product Listing"));
+
+    await waitFor(() => {
+      const postCall = mockFetch.mock.calls.find(
+        (c) => String(c[0]).includes("/farmer/listings") && c[1]?.method === "POST"
+      );
+      expect(postCall).toBeTruthy();
+      const body = JSON.parse(String(postCall?.[1]?.body));
+      expect(body.category_id).toBe("cat-1");
+      expect(body.product_name).toBe("Nati Tomatoes");
+      expect(body.available_quantity).toBe(80);
+      expect(body.asking_price).toBe(45);
+    });
+    qc.clear();
+  }, 15000);
 });

@@ -53,7 +53,7 @@ export default function ConsumerDemandScreen() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<DemandForm>({
+  } = useForm({
     resolver: zodResolver(demandSchema),
     defaultValues: {
       product_name: "",
