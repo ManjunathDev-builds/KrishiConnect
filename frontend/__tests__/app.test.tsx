@@ -20,7 +20,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import i18n from "@/lib/i18n";
 import { cacheMarketplaceListings, loadCachedMarketplaceListings } from "@/lib/offline";
-import { API_BASE_URL, apiRequest, registerTokenRefreshHandler } from "@/lib/api";
+import { API_BASE_URL, apiRequest, registerTokenRefreshHandler, resolveApiBaseUrl } from "@/lib/api";
 
 const mockRedirect = jest.fn();
 jest.mock("expo-router", () => ({
@@ -663,4 +663,19 @@ describe("KrishiConnect Frontend Tests", () => {
     );
     qc.clear();
   }, 15000);
+
+  test("resolveApiBaseUrl enforces dedicated staging URL and blocks silent production fallback", () => {
+    expect(() => resolveApiBaseUrl({ appEnv: "staging", apiUrl: "" })).toThrow(
+      /Staging API URL is required/
+    );
+    expect(() =>
+      resolveApiBaseUrl({
+        appEnv: "staging",
+        apiUrl: "https://krishiconnect-api-cgks.onrender.com/api/v1",
+      })
+    ).toThrow(/Refusing to use production API URL/);
+    expect(
+      resolveApiBaseUrl({ appEnv: "staging", apiUrl: "http://127.0.0.1:8000" })
+    ).toBe("http://127.0.0.1:8000/api/v1");
+  });
 });

@@ -8,8 +8,31 @@ function normalizeApiBaseUrl(rawUrl: string): string {
   return `${trimmed}/api/v1`;
 }
 
-function resolveApiBaseUrl(): string {
-  const envUrl = process.env.EXPO_PUBLIC_API_URL;
+export function resolveApiBaseUrl(overrides?: {
+  appEnv?: string;
+  apiUrl?: string;
+  stagingApiUrl?: string;
+}): string {
+  const appEnv = (overrides?.appEnv ?? process.env.EXPO_PUBLIC_APP_ENV ?? "").trim().toLowerCase();
+  const stagingUrl = overrides?.stagingApiUrl ?? process.env.EXPO_PUBLIC_STAGING_API_URL;
+  const envUrl = overrides?.apiUrl ?? process.env.EXPO_PUBLIC_API_URL;
+
+  if (appEnv === "staging") {
+    const candidate = (stagingUrl && stagingUrl.trim().length > 0 ? stagingUrl : envUrl) || "";
+    if (!candidate.trim()) {
+      throw new Error(
+        "Staging API URL is required when EXPO_PUBLIC_APP_ENV=staging and must not fall back to production."
+      );
+    }
+    const normalized = normalizeApiBaseUrl(candidate);
+    if (normalized === DEFAULT_PRODUCTION_API_URL) {
+      throw new Error(
+        "Refusing to use production API URL while EXPO_PUBLIC_APP_ENV=staging."
+      );
+    }
+    return normalized;
+  }
+
   if (envUrl && envUrl.trim().length > 0) {
     return normalizeApiBaseUrl(envUrl);
   }

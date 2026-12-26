@@ -23,7 +23,8 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-cgks.onrender.com/api/v1"
+        "EXPO_PUBLIC_APP_ENV": "staging",
+        "EXPO_PUBLIC_API_URL": "https://krishiconnect-api-staging.onrender.com/api/v1"
       }
     },
     "production": {
