@@ -93,7 +93,7 @@ export default function NewFarmerListingScreen() {
     watch,
     setValue,
     formState: { errors },
-  } = useForm<ListingForm>({
+  } = useForm({
     resolver: zodResolver(listingSchema),
     defaultValues: {
       category_id: "",

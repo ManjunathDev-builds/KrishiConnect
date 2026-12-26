@@ -130,7 +130,7 @@ export default function BusinessDashboard() {
     onError: (err) => setErrorMsg(err instanceof ApiError ? err.message : "Could not renew subscription."),
   });
 
-  const { control, handleSubmit, reset, formState: { errors } } = useForm<BulkForm>({
+  const { control, handleSubmit, reset, formState: { errors } } = useForm({
     resolver: zodResolver(bulkSchema),
     defaultValues: { product_name: "", required_quantity: 100, delivery_location: "Bengaluru" },
   });

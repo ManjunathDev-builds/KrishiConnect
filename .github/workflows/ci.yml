@@ -2,9 +2,10 @@ name: KrishiConnect CI
 
 on:
   push:
-    branches: [main, master, "dev/**"]
+    branches: [main, master, "dev/**", "security/**"]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, "dev/**"]
+  workflow_dispatch:
 
 jobs:
   backend-ci:
